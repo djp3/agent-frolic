@@ -65,6 +65,9 @@ request. Nothing here touches the screen or the network, so all of it is tested 
     human alone, one agent.
   • WHAT CHANGED, `changes()`: between two readings of a repository, which pull requests
     changed and one line to say about each.
+  • A PULL REQUEST'S HISTORY, `history()`: what happened on it and when, oldest first, each
+    line under the mark that stands for it on the pull request's row, and last how it
+    stands now. It is what the marks say, in words and with their times.
 """
 from __future__ import annotations
 
@@ -1210,6 +1213,111 @@ def silence(pull: PullRequest, now: datetime | None = None) -> float | None:
     if pull.updated is None:
         return None
     return max(0.0, ((now or datetime.now(timezone.utc)) - pull.updated).total_seconds())
+
+
+# ---- a pull request's history ----------------------------------------------------------
+
+class Moment(NamedTuple):
+    """One line of a pull request's history."""
+    at: datetime | None           # when it happened; None for how it stands now, and where GitHub gives no time
+    mark: tuple[str, str]         # the mark that stands for it on the pull request's row, and its color
+    said: str                     # what happened
+    status: str = ""              # what came of it, as it stands now
+    now: bool = False             # this is not something that happened: it is how the pull request stands
+
+
+def comments_said(threads: int, still: int) -> str:
+    """The comments begun in a review and what has become of them: "5 comments to resolve",
+    "5 comments, 2 to resolve", "5 comments, all resolved". Nothing for a review with none."""
+    if not threads:
+        return ""
+    count = f"{threads} comment{'' if threads == 1 else 's'}"
+    if still >= threads:
+        return f"{count} to resolve"
+    return f"{count}, {still} to resolve" if still else f"{count}, {'resolved' if threads == 1 else 'all resolved'}"
+
+
+def history(picture: Picture, pull: PullRequest) -> list[Moment]:
+    """What happened on a pull request, oldest first, and last how it stands now. Each line
+    has the mark that stands for it on the pull request's row, so the row's marks can be
+    read off it, with their times:
+
+        ○ ◌     it was opened (◌ as a draft), made a draft again, or marked ready
+        ◔       someone was asked to review, and whether they have answered
+        ✓ ✗ ◇ … each step of each reviewer's trail (`step_mark`), with the comments begun in
+                it and how many of those are still to resolve
+        ✓ ✗ …   its latest commit, under the mark of the checks that ran on it
+        the pull request's own mark (`mark`), last: how it stands, and who it waits on
+
+    All of it is GitHub's record (pulls.py), so it is as old as the last reading. A time
+    GitHub did not give is None, and that line comes after the ones with a time. Someone
+    asked to review whose asking GitHub did not send has such a line: they are waited on
+    all the same."""
+    shown = picture.shown
+
+    def same(login: str) -> str:                                 # a bot goes by two logins (pulls.KNOWN_AS)
+        return known_as(login).lower()
+
+    steps = {same(review.who): review.trail or [Step(review.state, review.threads, review.open, review.at)]
+             for review in pull.reviews}
+    out: list[Moment] = []
+
+    drafts = [event for event in pull.events if event.kind != "asked"]
+    # Whether it was opened as a draft is told by what happened first: marked ready, it was one.
+    # With the earliest of what happened not read, it is not known, and not said.
+    as_draft = not pull.events_cut and (drafts[0].kind == "ready" if drafts else pull.draft)
+    out.append(Moment(pull.created, ("◌" if as_draft else "○", MUTED), f"{shown(pull.author)} opened it",
+                      "as a draft" if as_draft else ""))
+    if pull.events_cut:
+        out.append(Moment(pull.created, ("…", MUTED), "what happened first is not read"))
+
+    last_ask = {same(event.who): at for at, event in enumerate(pull.events) if event.kind == "asked"}
+    waited_on = {same(who) for who in pull.asked}
+    for at, event in enumerate(pull.events):
+        by = shown(event.by)
+        if event.kind == "ready":
+            out.append(Moment(event.at, ("○", MUTED), f"{by} marked it ready for review"))
+        elif event.kind == "draft":
+            out.append(Moment(event.at, ("◌", MUTED), f"{by} made it a draft"))
+        else:
+            who = same(event.who)
+            again = any(step.at is not None and event.at is not None and step.at < event.at
+                        for step in steps.get(who, []))
+            status = ""
+            if last_ask[who] == at and who in waited_on:        # the asking they are waited on for
+                status = "reviewing" if at_work(pull, event.who) else "no answer yet"
+            out.append(Moment(event.at, ("◔", WARN),
+                              f"{by} asked {shown(event.who, pull)} to review{' again' if again else ''}", status))
+    for who in pull.asked:                                       # asked, by GitHub's list, and no asking was read
+        if same(who) not in last_ask:
+            was = "were" if picture.is_viewer(who) else "was"
+            out.append(Moment(None, ("◔", WARN), f"{shown(who, pull)} {was} asked to review",
+                              "reviewing" if at_work(pull, who) else "no answer yet"))
+
+    for review in pull.reviews:
+        for step in steps[same(review.who)]:
+            out.append(Moment(step.at, step_mark(step), f"{shown(review.who)} {REVIEW_SAID[step.state]}",
+                              comments_said(step.threads, step.open)))
+    if pull.committed is not None:
+        out.append(Moment(pull.committed, CHECK_MARK[pull.checks], f"latest commit {pull.head_oid[:7]}",
+                          CHECK_SAID[pull.checks]))
+
+    far_past = datetime.min.replace(tzinfo=timezone.utc)
+    out.sort(key=lambda moment: (moment.at is None, moment.at or far_past))     # in the order written, where two tie
+    icon, color, label = mark(picture, pull)
+    return out + [Moment(None, (icon, color), label, waits_words(picture, pull), now=True)]
+
+
+def clock(at: datetime, now: datetime) -> str:
+    """When something happened, as a history says it, by the clock `now` was read from: the
+    time alone when it was today ("10:05"), with its day when it was not ("Nov 30 10:05",
+    "Dec  2 10:05"), and its day and year when it was most of a year ago or longer
+    ("Nov 30 2025"): by then the hour says little, and the month alone would mislead."""
+    at = at.astimezone(now.tzinfo)
+    if at.date() == now.date():
+        return f"{at:%H:%M}"
+    day = f"{at:%b} {at.day:>2}"
+    return f"{day} {at:%H:%M}" if abs((now - at).days) < 300 else f"{day} {at.year}"
 
 
 # ---- what needs effort -----------------------------------------------------------------

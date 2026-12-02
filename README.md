@@ -172,6 +172,7 @@ Control and the window switcher show how many the board is keeping an eye on.
 |-----|--------|
 | ↑ ↓ | pick a pull request |
 | click | pick the pull request under the pointer, in the list or where it needs effort |
+| rest the pointer | on a pull request for two seconds: [its history](#a-rows-history) comes up beside it |
 | o | open it on GitHub in your browser |
 | c | copy the name that puts an agent on it (see [agents](#made-to-work-with-agent-farm-and-agent-grange)) |
 | page up / page down, home / end | scroll the list (the wheel does too) |
@@ -239,6 +240,46 @@ event. A pull request's starts at its last change, at the left, and grows away f
 repository's ends at its next read, at the right, and shrinks toward it: when it is gone and the
 figure is `0m`, the repository is read again. The two time different things, so they are not
 one color: an age is violet, a repository's timer white.
+
+### A row's history
+
+Leave the pointer on a pull request for two seconds, on any of its lines in the list or on its
+line where it needs effort, and its history comes up beside it:
+
+```
+╭──────────────────────────────────────────────────────────────────────────╮
+│ #12 GraphQL client                                                       │
+│ time          event                            status                    │
+│ Nov 10 09:00  ○ you opened it                                            │
+│ Nov 12 10:00  ◔ you asked bob to review                                  │
+│ Nov 12 10:05  ◇ bob commented                  5 comments, 3 to resolve  │
+│ Nov 13 15:00  ◔ you asked bob to review again  no answer yet             │
+│        14:00  ✓ latest commit b1b2c3d          checks pass               │
+│          now  ↻ re-review asked                waits on bob to re-review │
+╰──────────────────────────────────────────────────────────────────────────╯
+```
+
+Each line begins with the mark that stands for it on the row, so the row's marks can be read
+off it, each with when it came about and what came of it:
+
+- when the pull request was opened, and each time it was made a draft or marked ready;
+- each time someone was asked to review, and whether they have answered;
+- each step of each reviewer's trail, with the comments begun in it and how many of those are
+  still to resolve;
+- its latest commit, under the mark of the checks that ran on it;
+- last, how it stands now, and who it waits on.
+
+Times are by your Mac's clock: the hour alone for today, and with its day before that.
+
+- **It waits two seconds** so that a pointer on its way across the board brings nothing up.
+  Each move starts them over.
+- **It stays** while the pointer is on that pull request, and goes when the pointer leaves it.
+- **It leaves the row in sight**: it goes under the row, or over it where there is no room
+  under.
+- **A key, a click or a turn of the wheel puts it away** until the pointer moves again.
+
+It is GitHub's record, so it is as old as the last reading. A long history keeps how it began
+and its latest lines, and says how many are left out between.
 
 ### Teams
 
