@@ -984,6 +984,37 @@ def test_copilot_asked_is_reviewing_and_goes_by_one_name_asked_and_answering():
                                   ("13 10:00", "◔ you asked copilot to review again", "reviewing")]
 
 
+def test_asked_again_is_told_by_when_they_first_reviewed_not_by_when_their_trails_step_ends():
+    """A run of reviews of one kind is one mark, timed by the last of them: bob approved on
+    the 11th and again on the 13th, and was asked again between."""
+    def asked(*reviews, asks=("2026-11-10T10:00:00Z", "2026-11-12T10:00:00Z"), **over):
+        latest = {"nodes": list(reviews[-1:])}
+        made = node(40, "a", author={"login": "mira"}, latestReviews=latest, reviews={"nodes": list(reviews)},
+                    latestOpinionatedReviews=latest if reviews[-1]["state"] != "COMMENTED" else {"nodes": []},
+                    timelineItems=timeline(*(event("asked", when, "mira", "bob") for when in asks)), **over)
+        return [row[:2] for row in told(picture(nodes=[made]), 40) if "bob" in row[1]]
+
+    assert asked(review("bob", "APPROVED", "2026-11-11T10:00:00Z", id="R1"),
+                 review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2")) == [
+        ("10 10:00", "◔ mira asked bob to review"),
+        ("12 10:00", "◔ mira asked bob to review again"),              # he had approved on the 11th
+        ("13 10:00", "✓ bob approved")]                                  # one mark, for both approvals
+    # comments that each began a thread are one mark too
+    threads = {"totalCount": 2, "nodes": [thread(True, review="R1", under="bob"),
+                                          thread(False, review="R2", under="bob")]}
+    assert asked(review("bob", "COMMENTED", "2026-11-11T10:00:00Z", id="R1"),
+                 review("bob", "COMMENTED", "2026-11-13T10:00:00Z", id="R2"), reviewThreads=threads)[1:] == [
+        ("12 10:00", "◔ mira asked bob to review again"), ("13 10:00", "◇ bob commented")]
+    # a review that has no mark of its own was a review all the same: a reply in a thread, then asked
+    assert asked(review("bob", "COMMENTED", "2026-11-11T10:00:00Z", id="R1"),
+                 review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2"))[1] == (
+        "12 10:00", "◔ mira asked bob to review again")
+    # and one asked twice before reviewing at all was not asked "again" in that sense
+    assert asked(review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2")) == [
+        ("10 10:00", "◔ mira asked bob to review"), ("12 10:00", "◔ mira asked bob to review"),
+        ("13 10:00", "✓ bob approved")]
+
+
 def test_a_team_asked_reads_as_it_does_everywhere_and_a_time_github_did_not_give_comes_last():
     backend = {"__typename": "Team", "slug": "backend"}
     pic = picture(nodes=[node(40, "a", author={"login": "mira"}, createdAt=None, commits={"nodes": []},

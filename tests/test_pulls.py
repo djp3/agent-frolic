@@ -263,6 +263,25 @@ def test_the_rules_of_a_trail():
                     [thread(False, by="bob")])[1] == [("changes", 1, 1), ("approved", 0, 0)]
 
 
+def test_when_a_reviewer_first_reviewed_is_kept_though_the_trail_has_one_step_for_a_run_of_reviews():
+    """Two approvals in a row are one step, timed by the second. A comment that began no
+    thread has no step at all. Both were reviews: the first of them is when they began."""
+    twice = [review("bob", "APPROVED", "2026-11-11T10:00:00Z", id="R1"),
+             review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2")]
+    pr = parse_pull("o/r", node(17, "feature", latestOpinionatedReviews={"nodes": twice[1:]},
+                                latestReviews={"nodes": twice[1:]}, reviews={"nodes": twice}))
+    bob = pr.reviews[0]
+    assert [(step.state, step.at.day) for step in bob.trail] == [("approved", 13)] and bob.first.day == 11
+    replied = [review("carol", "COMMENTED", "2026-11-10T10:00:00Z", id="R3"),          # a reply in a thread
+               review("carol", "CHANGES_REQUESTED", "2026-11-12T10:00:00Z", id="R4")]
+    pr = parse_pull("o/r", node(17, "feature", latestOpinionatedReviews={"nodes": replied[1:]},
+                                latestReviews={"nodes": replied[1:]}, reviews={"nodes": replied}))
+    carol = pr.reviews[0]
+    assert [(step.state, step.at.day) for step in carol.trail] == [("changes", 12)] and carol.first.day == 10
+    alone = parse_pull("o/r", node(17, "feature", latestReviews={"nodes": twice[1:]}))   # no list of reviews:
+    assert alone.reviews[0].first == alone.reviews[0].at                                  # their latest word is all
+
+
 def test_without_the_list_of_reviews_the_trail_is_the_latest_word():
     pr = parse_pull("o/r", node(17, "feature",
                                 latestOpinionatedReviews={"nodes": [review("bob", "CHANGES_REQUESTED", "2026-11-12T10:00:00Z")]},

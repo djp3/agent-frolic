@@ -1260,6 +1260,9 @@ def history(picture: Picture, pull: PullRequest) -> list[Moment]:
 
     steps = {same(review.who): review.trail or [Step(review.state, review.threads, review.open, review.at)]
              for review in pull.reviews}
+    # When each first reviewed. Not the time of their trail's first step: a step that stands for
+    # a run of reviews has the time of the last of them, which may be after they were asked again.
+    began = {same(review.who): review.first or review.at for review in pull.reviews}
     out: list[Moment] = []
 
     drafts = [event for event in pull.events if event.kind != "asked"]
@@ -1281,8 +1284,7 @@ def history(picture: Picture, pull: PullRequest) -> list[Moment]:
             out.append(Moment(event.at, ("◌", MUTED), f"{by} made it a draft"))
         else:
             who = same(event.who)
-            again = any(step.at is not None and event.at is not None and step.at < event.at
-                        for step in steps.get(who, []))
+            again = began.get(who) is not None and event.at is not None and began[who] < event.at
             status = ""
             if last_ask[who] == at and who in waited_on:        # the asking they are waited on for
                 status = "reviewing" if at_work(pull, event.who) else "no answer yet"

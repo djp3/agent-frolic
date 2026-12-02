@@ -232,6 +232,9 @@ class Review:
     threads: int = 0              # the comment threads this reviewer began
     open: int = 0                 # how many of those are still to resolve
     trail: list[Step] = field(default_factory=list)      # what they said along the way, oldest first
+    first: datetime | None = None                        # when they first reviewed it at all. The trail
+                                                         # cannot say: a run of reviews of one kind is one
+                                                         # step there, timed by the last of them
 
 
 @dataclass
@@ -378,7 +381,12 @@ def _trails(node: dict, reviews: list[Review], threads: list) -> None:
         round of those is a step of its own;
       • a thread belongs to the review it was begun in. When GitHub does not say which,
         it goes to that reviewer's latest review that is not an approval.
-    Without the list of reviews the trail is one step: their latest word."""
+    Without the list of reviews the trail is one step: their latest word.
+
+    A step that stands for several reviews has the time of the last of them, and a review
+    left out has no step. So when a reviewer first reviewed is kept beside the trail
+    (`Review.first`), from every review they submitted: it is what says whether an asking
+    was the first or came after they had reviewed (picture.history)."""
     by_name = {known_as(review.who).lower(): review for review in reviews}
     made: dict[str, list[Step]] = {}                             # reviewer -> one Step per review, for now
     by_id: dict[str, Step] = {}
@@ -407,6 +415,7 @@ def _trails(node: dict, reviews: list[Review], threads: list) -> None:
     for who, review in by_name.items():
         every = made[who]
         review.threads, review.open = sum(s.threads for s in every), sum(s.open for s in every)
+        review.first = min((step.at for step in every if step.at is not None), default=None)
         said = [step for step in every if step.state != "commented" or step.threads] or every[-1:]
         trail: list[Step] = []
         for step in said:                                        # folded into copies: `every` is counted above
