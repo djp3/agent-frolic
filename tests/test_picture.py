@@ -3,7 +3,9 @@
 """The picture as plain data: the tree, column 1, what needs effort, the humans, focus,
 the counts, and what changed between two readings."""
 import re
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import picture as pictures
 from canvas import plain, seg_len
@@ -998,17 +1000,53 @@ def test_the_comments_of_a_review_are_said_with_what_has_become_of_them():
         "1 comment, resolved"]
 
 
+def instant(*when):
+    return datetime(*when, tzinfo=timezone.utc)
+
+
 def test_a_time_is_the_hour_today_with_its_day_before_that_and_with_its_year_long_ago():
-    from datetime import timedelta
-    at = lambda *when: datetime(*when, tzinfo=timezone.utc)                              # noqa: E731
-    assert clock(at(2026, 11, 14, 10, 5), NOW) == "10:05"
-    assert clock(at(2026, 11, 13, 23, 59), NOW) == "Nov 13 23:59"
-    assert clock(at(2026, 11, 2, 9, 0), NOW) == "Nov  2 09:00"                           # as wide as any other day
-    assert clock(at(2026, 1, 20, 9, 0), NOW) == "Jan 20 09:00"
-    assert clock(at(2025, 12, 31, 9, 0), at(2026, 2, 10, 9, 0)) == "Dec 31 09:00"        # last year, and not long ago
-    assert clock(at(2025, 12, 31, 9, 0), NOW) == "Dec 31 2025"                           # most of a year ago
-    assert clock(at(2025, 11, 30, 9, 0), NOW) == "Nov 30 2025"                           # the same month a year ago
-    # by the clock `now` was read from: the same moment, in a zone five hours behind, is another day's
-    behind = NOW.astimezone(timezone(timedelta(hours=-5)))
-    assert clock(at(2026, 11, 14, 2, 30), behind) == "Nov 13 21:30" and clock(at(2026, 11, 14, 6, 0), behind) == "01:00"
+    utc = timezone.utc
+    assert clock(instant(2026, 11, 14, 10, 5), NOW, utc) == "10:05"
+    assert clock(instant(2026, 11, 13, 23, 59), NOW, utc) == "Nov 13 23:59"
+    assert clock(instant(2026, 11, 2, 9, 0), NOW, utc) == "Nov  2 09:00"         # as wide as any other day
+    assert clock(instant(2026, 1, 20, 9, 0), NOW, utc) == "Jan 20 09:00"
+    new_year = instant(2025, 12, 31, 9, 0)
+    assert clock(new_year, instant(2026, 2, 10, 9, 0), utc) == "Dec 31 09:00"    # last year, and not long ago
+    assert clock(new_year, NOW, utc) == "Dec 31 2025"                            # most of a year ago
+    assert clock(instant(2025, 11, 30, 9, 0), NOW, utc) == "Nov 30 2025"         # the same month a year ago
+    # by the zone's clock: the same moment, in a zone five hours behind, is another day's. Whatever
+    # zone `now` came in says nothing: it is a moment, put on that clock like any other
+    behind = timezone(timedelta(hours=-5))
+    assert clock(instant(2026, 11, 14, 2, 30), NOW, behind) == "Nov 13 21:30"
+    assert clock(instant(2026, 11, 14, 6, 0), NOW, behind) == "01:00"
+    assert clock(instant(2026, 11, 14, 6, 0), NOW.astimezone(timezone(timedelta(hours=9))), behind) == "01:00"
     assert Moment(None, ("○", MUTED), "x").status == "" and not Moment(None, ("○", MUTED), "x").now
+
+
+def test_a_time_is_told_by_the_clock_as_it_stood_then_where_the_clocks_have_changed_since():
+    """In New York the clocks went back an hour at 06:00 GitHub's time on November 1, 2026:
+    four hours behind it before, five after. Now is the 14th: five."""
+    there = ZoneInfo("America/New_York")
+    assert clock(instant(2026, 11, 1, 4, 30), NOW, there) == "Nov  1 00:30"      # not Oct 31 23:30, by today's five
+    assert clock(instant(2026, 10, 31, 16, 0), NOW, there) == "Oct 31 12:00"
+    assert clock(instant(2026, 11, 1, 7, 30), NOW, there) == "Nov  1 02:30"      # after they changed
+    assert clock(instant(2026, 11, 14, 15, 0), NOW, there) == "10:00"            # today, there
+    # and the other way, from summer back to a winter's day: five then, though four now
+    assert clock(instant(2026, 3, 1, 12, 0), instant(2026, 7, 4, 16, 0), there) == "Mar  1 07:00"
+
+
+def test_with_no_zone_named_a_time_is_told_by_this_macs_clock_and_by_its_rules(monkeypatch):
+    """This Mac's zone, as Python hands it over with the time now, is today's distance from
+    GitHub's time and no more. For the length of this test the Mac is in New York."""
+    summer = instant(2026, 7, 4, 20, 0)
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        assert clock(instant(2026, 11, 1, 4, 30), NOW) == "Nov  1 00:30"         # before the clocks changed,
+        assert clock(instant(2026, 11, 1, 7, 30), NOW) == "Nov  1 02:30"         # after,
+        assert clock(instant(2026, 11, 14, 15, 0), NOW) == "10:00"               # and today
+        assert clock(instant(2026, 7, 4, 16, 0), summer) == "12:00"              # a summer's day, in summer,
+        assert clock(instant(2026, 3, 1, 12, 0), summer) == "Mar  1 07:00"       # and a winter's, from it
+    finally:
+        monkeypatch.undo()
+        time.tzset()

@@ -2351,10 +2351,11 @@ def tip(app) -> list[str]:
     return [strips[y].crop(box.region.x, box.region.right).text for y in range(box.region.y, box.region.bottom)]
 
 
-def at_noon(monkeypatch):
-    """A history tells its times by this Mac's clock and zone: here, the stand-in pull
-    requests' own day, in their own zone."""
-    monkeypatch.setattr(board, "local_now", lambda: datetime(2026, 11, 14, 16, 0, tzinfo=timezone.utc))
+def at_noon(monkeypatch, zone=timezone.utc):
+    """A history tells its times by this Mac's clock, in its zone: here it is the stand-in
+    pull requests' own day, and the zone is theirs (`zone`; None leaves it this Mac's)."""
+    monkeypatch.setattr(board, "the_time", lambda: datetime(2026, 11, 14, 16, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(board, "ZONE", zone)
 
 
 @drive
@@ -2614,6 +2615,31 @@ async def test_the_history_is_drawn_again_with_the_board_and_goes_with_its_pull_
         assert tip(app) == [] and deck.tipped is None                     # and its history with it
 
 
+@drive
+async def test_the_history_tells_each_time_by_this_macs_clock_as_it_stood_then(isolated, monkeypatch):
+    """For the length of this test the Mac is in New York, where the clocks went back an
+    hour on November 1, 2026: #12 was opened the day before, and bob was asked after."""
+    at_noon(monkeypatch, zone=None)
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        assert board.the_time().utcoffset().total_seconds() == 0          # now is a moment: it brings no zone
+        a_board_with_a_history()
+        FakePulls.open_["djp3/agent-frolic"][0]["createdAt"] = "2026-10-31T16:00:00Z"
+        app = main.Frolic()
+        async with app.run_test(size=(160, 46)) as pilot:
+            await settle(app, pilot)
+            await point(pilot, "#map", (70, row_of(app.board, 12)))
+            await rest(pilot)
+            rows = [row.strip("│ ") for row in tip(app)]
+            assert rows[3].startswith("Oct 31 12:00  ○ you opened it")                 # four hours behind then,
+            assert rows[4].startswith("Nov 12 05:00  ◔ you asked bob to review")       # five since,
+            assert rows[7].startswith("09:00  ✓ latest commit")                        # and today
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 def moments(count):
     """A history of `count` lines: opened, some reviews, and how it stands."""
     at = lambda day: datetime(2026, 11, day, 9, 30, tzinfo=timezone.utc)                # noqa: E731
@@ -2631,7 +2657,7 @@ def test_a_history_is_laid_out_in_columns_with_its_times_by_their_right_ends():
     card = board.history_card("#7", "A title", moments(4)[:2] + [
         board.Moment(today, ("✓", theme.GOOD), "latest commit abc1234", "checks pass"),
         board.Moment(None, ("◔", theme.WARN), "bob was asked to review", "no answer yet"),
-        moments(4)[-1]], 100, 12, NOON)
+        moments(4)[-1]], 100, 12, NOON, timezone.utc)
     assert card.text().plain.splitlines() == [
         "#7 A title",
         "time          event                      status",
@@ -2643,22 +2669,22 @@ def test_a_history_is_laid_out_in_columns_with_its_times_by_their_right_ends():
     assert (card.width, card.height) == (62, 7)
     # nothing came of anything: no column for it, and the card is as wide as its longest line
     stands = board.Moment(None, ("○", theme.MUTED), "open", now=True)
-    bare = board.history_card("#7", "A title", [moments(2)[0], stands], 100, 12, NOON)
+    bare = board.history_card("#7", "A title", [moments(2)[0], stands], 100, 12, NOON, timezone.utc)
     assert bare.text().plain.splitlines() == ["#7 A title", "time          event", "Nov  1 09:30  ○ mira opened it",
                                               "         now  ○ open"]
     assert bare.width == len("Nov  1 09:30  ○ mira opened it")
 
 
 def test_a_long_history_keeps_how_it_began_and_its_latest_lines_and_says_how_many_are_left_out():
-    lines = board.history_card("#7", "A title", moments(30), 100, 12, NOON).text().plain.splitlines()
+    lines = board.history_card("#7", "A title", moments(30), 100, 12, NOON, timezone.utc).text().plain.splitlines()
     assert len(lines) == 2 + 12 and "mira opened it" in lines[2]
     assert lines[3].split() == ["…", "19", "more"]                         # 30, less the first and the last ten
     assert [row.split()[4] for row in lines[4:-1]] == [f"reviewer{n}" for n in range(19, 28)]
     assert lines[-1].split()[:4] == ["now", "◔", "in", "review"]
-    exact = board.history_card("#7", "A title", moments(12), 100, 12, NOON).text().plain
+    exact = board.history_card("#7", "A title", moments(12), 100, 12, NOON, timezone.utc).text().plain
     assert "more" not in exact and exact.count("commented") == 10          # twelve fit in twelve
     # however little room: how it began, that there is more, and how it stands
-    least = board.history_card("#7", "A title", moments(30), 100, 0, NOON).text().plain.splitlines()
+    least = board.history_card("#7", "A title", moments(30), 100, 0, NOON, timezone.utc).text().plain.splitlines()
     assert [row.split()[-3:] for row in least[2:]] == [["mira", "opened", "it"], ["…", "28", "more"],
                                                        ["you", "to", "merge"]]
 
@@ -2670,13 +2696,14 @@ def test_a_history_too_wide_for_its_room_is_cut_the_wider_of_what_happened_and_w
                          "waits on another-with-a-long-name, a-third-with-one to re-review", now=True)]
     for room in (140, 100, 80, 60, 50):
         card = board.history_card("acme-web-console#143", "A title that says a good deal about the change", long,
-                                  room, 12, NOON)
+                                  room, 12, NOON, timezone.utc)
         rows = card.text().plain.splitlines()
         assert card.width <= room and all(cell_len(row) <= room for row in rows)
         assert rows[2].startswith("Nov  2 09:30  ◔ someone-with")
         assert rows[3].startswith("         now  ◔ in review")
-    assert "…" not in board.history_card("#7", "t", long, 160, 12, NOON).text().plain      # room for all of it
-    narrow = board.history_card("#7", "t", long, 60, 12, NOON).text().plain.splitlines()
+    whole = board.history_card("#7", "t", long, 160, 12, NOON, timezone.utc).text().plain
+    assert "…" not in whole                                                # room for all of it
+    narrow = board.history_card("#7", "t", long, 60, 12, NOON, timezone.utc).text().plain.splitlines()
     assert narrow[2].count("…") == 1 and narrow[3].count("…") == 1         # each cut in its own column
     assert narrow[2].index("no answer yet") == narrow[3].index("waits on") == narrow[1].index("status")
 

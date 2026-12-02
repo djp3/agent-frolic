@@ -74,7 +74,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Iterable, Mapping, NamedTuple, Protocol
 
 from canvas import Lit, Segments, cell_len, cut, seg_len
@@ -1308,12 +1308,20 @@ def history(picture: Picture, pull: PullRequest) -> list[Moment]:
     return out + [Moment(None, (icon, color), label, waits_words(picture, pull), now=True)]
 
 
-def clock(at: datetime, now: datetime) -> str:
-    """When something happened, as a history says it, by the clock `now` was read from: the
-    time alone when it was today ("10:05"), with its day when it was not ("Nov 30 10:05",
-    "Dec  2 10:05"), and its day and year when it was most of a year ago or longer
-    ("Nov 30 2025"): by then the hour says little, and the month alone would mislead."""
-    at = at.astimezone(now.tzinfo)
+def clock(at: datetime, now: datetime, zone: tzinfo | None = None) -> str:
+    """When something happened, as a history says it, by the clock of `zone`, or of this Mac
+    when none is named: the time alone when it was today ("10:05"), with its day when it
+    was not ("Nov 30 10:05", "Dec  2 10:05"), and its day and year when it was most of a
+    year ago or longer ("Nov 30 2025"): by then the hour says little, and the month alone
+    would mislead.
+
+    Each time is told by the clock as it stood at that time, not as it stands now: where
+    the clocks change with the season, an hour before they last changed is not what today's
+    distance from GitHub's time would make of it. So `at` and `now` are each put on the
+    clock by themselves. (This Mac's time now, as Python gives it, carries today's distance
+    and nothing of the zone's rules: a time put on the clock by that is an hour out
+    wherever the clocks have changed since.)"""
+    at, now = at.astimezone(zone), now.astimezone(zone)
     if at.date() == now.date():
         return f"{at:%H:%M}"
     day = f"{at:%b} {at.day:>2}"

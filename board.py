@@ -83,7 +83,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 from typing import NamedTuple, Sequence
 
 from rich.cells import cell_len
@@ -123,6 +123,7 @@ HOVER_S = 2.0                    # seconds the pointer rests on a pull request b
 TIP_ROWS = 12                    # the most lines of history a tip holds: a longer one leaves out its middle
 TIP_WIDE = 100                   # the most cells a tip's lines take
 TIP_FRAME = 4                    # the cells a tip takes beside its lines: its border and a blank, each side
+ZONE: tzinfo | None = None       # the time zone a history's times are told in: None is this Mac's own
 X_OWNER, X_STATE, X_WAITS, X_RULE, X_TREE = 1, 18, 33, 51, 53
 # The hints at the foot of the screen, each a key and a word or two for what it does. They
 # are drawn as agent-farm's footer is: the key lit, its words beside it (`hint_text`).
@@ -470,11 +471,13 @@ def lay_cards(people: list[Person], room: int, keep: str = "") -> tuple[list[Car
 
 # ---- the tip: a pull request's history, beside it --------------------------------------
 
-def history_card(ref: str, title: str, moments: list[Moment], room: int, rows: int, now: datetime) -> Canvas:
+def history_card(ref: str, title: str, moments: list[Moment], room: int, rows: int, now: datetime,
+                 zone: tzinfo | None = None) -> Canvas:
     """A pull request's history as its tip holds it (picture.history): the pull request,
-    the headings, then a line for each thing that happened: when, by the clock `now` was
-    read from; what, under the mark that stands for it on the pull request's row; and
-    what came of it. The last line is how it stands now.
+    the headings, then a line for each thing that happened: when, by the clock of `zone`
+    (this Mac's, when none is named) as it stood then; what, under the mark that stands
+    for it on the pull request's row; and what came of it. The last line is how it stands
+    now, and `now` is when that is.
 
     In `room` cells: what happened and what came of it are cut to fit, the wider first.
     In `rows` lines of history, and no fewer than three: a longer one keeps how it began
@@ -483,7 +486,7 @@ def history_card(ref: str, title: str, moments: list[Moment], room: int, rows: i
     rows = max(3, rows)
     if len(moments) > rows:
         shown = [moments[0], None, *moments[2 - rows:]]
-    times = ["" if m is None else "now" if m.now else clock(m.at, now) if m.at is not None else "" for m in shown]
+    times = ["" if m is None else "now" if m.now else clock(m.at, now, zone) if m.at is not None else "" for m in shown]
     whats = [f"… {len(moments) - len(shown) + 1} more" if m is None else f"{m.mark[0]} {m.said}" for m in shown]
     cames = ["" if m is None else m.status for m in shown]
     w_time = max(len("time"), *(len(when) for when in times))
@@ -531,9 +534,10 @@ def tip_place(screen: tuple[int, int], box: tuple[int, int], rows: tuple[int, in
     return left, first - h if first - h >= 0 else max(0, tall - h)
 
 
-def local_now() -> datetime:
-    """Now, by this Mac's clock and in its time zone: what a history's times are told by."""
-    return datetime.now().astimezone()
+def the_time() -> datetime:
+    """Now. What day and hour that is here is for the clock to say, as it is of every
+    other time in a history (picture.clock)."""
+    return datetime.now(timezone.utc)
 
 
 @dataclass
@@ -1262,7 +1266,7 @@ class Board(Screen):
             self.tip_x = self.pointer[0]
         size = self.size
         card = history_card(self.ref(pull), pull.title, history(self.pic, pull),
-                            min(TIP_WIDE, size.width - TIP_FRAME), min(TIP_ROWS, size.height - 6), local_now())
+                            min(TIP_WIDE, size.width - TIP_FRAME), min(TIP_ROWS, size.height - 6), the_time(), ZONE)
         box = (card.width + TIP_FRAME, card.height + 2)
         place = tip_place((size.width, size.height), box, rows, self.tip_x)
         tip.update(card.text())
