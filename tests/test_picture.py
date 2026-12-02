@@ -3,18 +3,21 @@
 """The picture as plain data: the tree, column 1, what needs effort, the humans, focus,
 the counts, and what changed between two readings."""
 import re
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import picture as pictures
 from canvas import plain, seg_len
-from picture import (CHECK_MARK, CHECK_SAID, SPIN, Agent, Focus, Picture, at_work, cells, changes, counts,
+from picture import (CHECK_MARK, CHECK_SAID, SPIN, Agent, Focus, Moment, Picture, at_work, cells, changes, clock,
+                     comments_said, counts, history,
                      fingerprint, fit, focuses, humans, in_focus,
                      AGE_BAR, AGE_FIGURE, QUIET, age_reach, age_said, key_of, labels, line_agents, mark,
                      move_words, needs_effort, progress, review_cell, review_marks, review_said, reviewers,
                      silence, tree, waits_words)
 from pulls import HIDDEN, RepoPulls, parse_pull, reviews_at_once, stack
-from test_pulls import node, review, thread
-from theme import WARN
+from test_pulls import event, node, review, thread, timeline
+from theme import GOOD, MUTED, SERIOUS, WARN
 
 NOW = datetime(2026, 11, 14, 16, 0, tzinfo=timezone.utc)
 TIP, OLD = "a1" * 20, "c3" * 20
@@ -873,3 +876,208 @@ def test_copilots_card_says_it_is_at_work_and_a_persons_does_not():
     cards = {person.name: person for person in humans(pic)}
     assert cards["copilot"].at_work and not cards["bob"].at_work and not cards["you"].at_work
     assert [p.number for p in cards["copilot"].to_act] == [40]
+
+
+# ---- a pull request's history --------------------------------------------------------------
+
+def told(pic, number):
+    """A pull request's history, a line as (when, its mark and what happened, what came of it):
+    the time as the hour of the day it happened, "now" for how it stands, "" for no time."""
+    return [("now" if m.now else f"{m.at:%d %H:%M}" if m.at else "", f"{m.mark[0]} {m.said}", m.status)
+            for m in history(pic, pull(pic, number))]
+
+
+def test_a_history_is_what_happened_oldest_first_each_under_its_mark_and_then_how_it_stands():
+    pic = picture(nodes=[node(
+        40, "a", author={"login": "mira"}, reviewRequests=ASK("ruben"),
+        latestReviews={"nodes": [review("ruben", "COMMENTED", "2026-11-12T10:05:00Z")]},
+        reviews={"nodes": [review("ruben", "COMMENTED", "2026-11-12T10:05:00Z", id="R1")]},
+        reviewThreads={"totalCount": 5, "nodes": [thread(False, review="R1", under="ruben")] * 3
+                       + [thread(True, review="R1", under="ruben")] * 2},
+        timelineItems=timeline(event("asked", "2026-11-12T10:00:00Z", "mira", "ruben"),
+                               event("asked", "2026-11-14T15:00:00Z", "mira", "ruben")))])
+    assert told(pic, 40) == [
+        ("10 09:00", "○ mira opened it", ""),
+        ("12 10:00", "◔ mira asked ruben to review", ""),                # answered since: nothing to say of it
+        ("12 10:05", "◇ ruben commented", "5 comments, 3 to resolve"),
+        ("14 14:00", "✓ latest commit bbbbbbb", "checks pass"),
+        ("14 15:00", "◔ mira asked ruben to review again", "no answer yet"),
+        ("now", "↻ re-review asked", "waits on ruben to re-review")]
+    # each line's mark is the one on the pull request's row: the reviewer's trail, the checks, its own
+    marks = [(m.mark, m.now) for m in history(pic, pull(pic, 40))]
+    assert marks == [(("○", MUTED), False), (("◔", WARN), False), (("◇", SERIOUS), False),
+                     (CHECK_MARK["pass"], False), (("◔", WARN), False), (mark(pic, pull(pic, 40))[:2], True)]
+    assert plain(review_cell(pic, pull(pic, 40), True, 40)) == "◇◔ ruben  ◇3"
+
+
+def test_a_history_has_a_line_for_each_step_of_each_reviewers_trail():
+    rounds = [review("bob", "CHANGES_REQUESTED", "2026-11-11T10:00:00Z", id="R1"),
+              review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2"),
+              review("carol", "COMMENTED", "2026-11-12T10:00:00Z", id="R3")]
+    pic = picture(nodes=[node(
+        40, "a", author={"login": "djp3"}, reviewDecision="APPROVED",
+        latestOpinionatedReviews={"nodes": rounds[1:2]}, latestReviews={"nodes": rounds[1:]},
+        reviews={"nodes": rounds},
+        reviewThreads={"totalCount": 3, "nodes": [thread(True, review="R1", under="bob")] * 2
+                       + [thread(True, review="R3", under="carol")]},
+        commits={"nodes": [{"commit": {"committedDate": "2026-11-12T16:00:00Z",
+                                       "statusCheckRollup": {"state": "FAILURE"}}}]})])
+    assert told(pic, 40) == [
+        ("10 09:00", "○ you opened it", ""),
+        ("11 10:00", "● bob asked for changes", "2 comments, all resolved"),
+        ("12 10:00", "◆ carol commented", "1 comment, resolved"),
+        ("12 16:00", "✗ latest commit bbbbbbb", "checks fail"),
+        ("13 10:00", "✓ bob approved", ""),
+        ("now", "✓ approved", "waits on you to fix the checks")]
+    assert [m.mark for m in history(pic, pull(pic, 40))][1:3] == [("●", GOOD), ("◆", GOOD)]
+
+
+def test_a_history_says_whether_it_was_opened_as_a_draft_by_what_happened_first():
+    def opened(**over):
+        return told(picture(nodes=[node(40, "a", author={"login": "mira"}, **over)]), 40)[0]
+
+    assert opened(isDraft=True) == ("10 09:00", "◌ mira opened it", "as a draft")      # nothing happened since
+    assert opened() == ("10 09:00", "○ mira opened it", "")
+    ready = timeline(event("ready", "2026-11-10T12:00:00Z", "mira"))                   # marked ready: it was one
+    assert opened(timelineItems=ready)[1:] == ("◌ mira opened it", "as a draft")
+    back = timeline(event("draft", "2026-11-10T12:00:00Z", "mira"))                    # made one later: it was not
+    assert opened(isDraft=True, timelineItems=back)[1:] == ("○ mira opened it", "")
+    pic = picture(nodes=[node(40, "a", author={"login": "mira"}, isDraft=True, timelineItems=timeline(
+        event("ready", "2026-11-10T12:00:00Z", "mira"), event("draft", "2026-11-11T12:00:00Z", "djp3")))])
+    assert told(pic, 40)[1:3] == [("10 12:00", "○ mira marked it ready for review", ""),
+                                  ("11 12:00", "◌ you made it a draft", "")]
+    assert told(pic, 40)[-1] == ("now", "◌ draft", "waits on mira to finish the draft")
+
+
+def test_a_history_whose_beginning_was_not_read_says_so_and_guesses_nothing():
+    cut = timeline(event("ready", "2026-11-10T12:00:00Z", "mira"), more=1)
+    pic = picture(nodes=[node(40, "a", author={"login": "mira"}, timelineItems=cut)])
+    assert told(pic, 40)[:3] == [("10 09:00", "○ mira opened it", ""),                 # as a draft or not: not known
+                                 ("10 09:00", "… what happened first is not read", ""),
+                                 ("10 12:00", "○ mira marked it ready for review", "")]
+
+
+def test_someone_asked_whose_asking_was_not_read_has_a_line_with_no_time():
+    """GitHub lists them as asked, so they are waited on. The line comes after the ones
+    with a time: when they were asked is not known."""
+    pic = picture(nodes=[node(40, "a", author={"login": "mira"}, reviewRequests={"nodes": (
+        ASK("djp3", "bob")["nodes"] + BOT_ASKED["nodes"] + [{"requestedReviewer": None}])},
+        timelineItems=timeline(event("asked", "2026-11-11T10:00:00Z", "mira", "bob")))])
+    assert told(pic, 40)[1:] == [
+        ("11 10:00", "◔ mira asked bob to review", "no answer yet"),
+        ("14 14:00", "✓ latest commit bbbbbbb", "checks pass"),
+        ("", "◔ you were asked to review", "no answer yet"),
+        ("", "◔ copilot was asked to review", "reviewing"),              # a program is at it once asked
+        ("", "◔ a hidden reviewer was asked to review", "no answer yet"),
+        ("now", "◔ in review", "waits on you, bob, copilot, a hidden reviewer to review")]
+
+
+def test_copilot_asked_is_reviewing_and_goes_by_one_name_asked_and_answering():
+    again = timeline(event("asked", "2026-11-11T10:00:00Z", "djp3", BOT_ASKED["nodes"][0]["requestedReviewer"]),
+                     event("asked", "2026-11-13T10:00:00Z", "djp3", BOT_ASKED["nodes"][0]["requestedReviewer"]))
+    said = review("copilot-pull-request-reviewer[bot]", "COMMENTED", "2026-11-11T10:04:00Z", id="R1")
+    pic = picture(nodes=[node(40, "a", author={"login": "djp3"}, reviewRequests=BOT_ASKED, timelineItems=again,
+                              latestReviews={"nodes": [said]}, reviews={"nodes": [said]},
+                              reviewThreads={"totalCount": 1, "nodes": [thread(False, review="R1", under="Copilot")]})])
+    assert told(pic, 40)[1:4] == [("11 10:00", "◔ you asked copilot to review", ""),
+                                  ("11 10:04", "◇ copilot commented", "1 comment to resolve"),
+                                  ("13 10:00", "◔ you asked copilot to review again", "reviewing")]
+
+
+def test_asked_again_is_told_by_when_they_first_reviewed_not_by_when_their_trails_step_ends():
+    """A run of reviews of one kind is one mark, timed by the last of them: bob approved on
+    the 11th and again on the 13th, and was asked again between."""
+    def asked(*reviews, asks=("2026-11-10T10:00:00Z", "2026-11-12T10:00:00Z"), **over):
+        latest = {"nodes": list(reviews[-1:])}
+        made = node(40, "a", author={"login": "mira"}, latestReviews=latest, reviews={"nodes": list(reviews)},
+                    latestOpinionatedReviews=latest if reviews[-1]["state"] != "COMMENTED" else {"nodes": []},
+                    timelineItems=timeline(*(event("asked", when, "mira", "bob") for when in asks)), **over)
+        return [row[:2] for row in told(picture(nodes=[made]), 40) if "bob" in row[1]]
+
+    assert asked(review("bob", "APPROVED", "2026-11-11T10:00:00Z", id="R1"),
+                 review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2")) == [
+        ("10 10:00", "◔ mira asked bob to review"),
+        ("12 10:00", "◔ mira asked bob to review again"),              # he had approved on the 11th
+        ("13 10:00", "✓ bob approved")]                                  # one mark, for both approvals
+    # comments that each began a thread are one mark too
+    threads = {"totalCount": 2, "nodes": [thread(True, review="R1", under="bob"),
+                                          thread(False, review="R2", under="bob")]}
+    assert asked(review("bob", "COMMENTED", "2026-11-11T10:00:00Z", id="R1"),
+                 review("bob", "COMMENTED", "2026-11-13T10:00:00Z", id="R2"), reviewThreads=threads)[1:] == [
+        ("12 10:00", "◔ mira asked bob to review again"), ("13 10:00", "◇ bob commented")]
+    # a review that has no mark of its own was a review all the same: a reply in a thread, then asked
+    assert asked(review("bob", "COMMENTED", "2026-11-11T10:00:00Z", id="R1"),
+                 review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2"))[1] == (
+        "12 10:00", "◔ mira asked bob to review again")
+    # and one asked twice before reviewing at all was not asked "again" in that sense
+    assert asked(review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2")) == [
+        ("10 10:00", "◔ mira asked bob to review"), ("12 10:00", "◔ mira asked bob to review"),
+        ("13 10:00", "✓ bob approved")]
+
+
+def test_a_team_asked_reads_as_it_does_everywhere_and_a_time_github_did_not_give_comes_last():
+    backend = {"__typename": "Team", "slug": "backend"}
+    pic = picture(nodes=[node(40, "a", author={"login": "mira"}, createdAt=None, commits={"nodes": []},
+                              reviewRequests={"nodes": [{"requestedReviewer": backend}]},
+                              timelineItems=timeline(event("asked", "2026-11-11T10:00:00Z", "mira", backend)))])
+    assert told(pic, 40) == [("11 10:00", "◔ mira asked team/backend to review", "no answer yet"),
+                             ("", "○ mira opened it", ""),
+                             ("now", "◔ in review", "waits on team/backend to review")]
+
+
+def test_the_comments_of_a_review_are_said_with_what_has_become_of_them():
+    assert [comments_said(*count) for count in ((0, 0), (1, 1), (5, 5), (5, 2), (5, 0), (1, 0))] == [
+        "", "1 comment to resolve", "5 comments to resolve", "5 comments, 2 to resolve", "5 comments, all resolved",
+        "1 comment, resolved"]
+
+
+def instant(*when):
+    return datetime(*when, tzinfo=timezone.utc)
+
+
+def test_a_time_is_the_hour_today_with_its_day_before_that_and_with_its_year_long_ago():
+    utc = timezone.utc
+    assert clock(instant(2026, 11, 14, 10, 5), NOW, utc) == "10:05"
+    assert clock(instant(2026, 11, 13, 23, 59), NOW, utc) == "Nov 13 23:59"
+    assert clock(instant(2026, 11, 2, 9, 0), NOW, utc) == "Nov  2 09:00"         # as wide as any other day
+    assert clock(instant(2026, 1, 20, 9, 0), NOW, utc) == "Jan 20 09:00"
+    new_year = instant(2025, 12, 31, 9, 0)
+    assert clock(new_year, instant(2026, 2, 10, 9, 0), utc) == "Dec 31 09:00"    # last year, and not long ago
+    assert clock(new_year, NOW, utc) == "Dec 31 2025"                            # most of a year ago
+    assert clock(instant(2025, 11, 30, 9, 0), NOW, utc) == "Nov 30 2025"         # the same month a year ago
+    # by the zone's clock: the same moment, in a zone five hours behind, is another day's. Whatever
+    # zone `now` came in says nothing: it is a moment, put on that clock like any other
+    behind = timezone(timedelta(hours=-5))
+    assert clock(instant(2026, 11, 14, 2, 30), NOW, behind) == "Nov 13 21:30"
+    assert clock(instant(2026, 11, 14, 6, 0), NOW, behind) == "01:00"
+    assert clock(instant(2026, 11, 14, 6, 0), NOW.astimezone(timezone(timedelta(hours=9))), behind) == "01:00"
+    assert Moment(None, ("○", MUTED), "x").status == "" and not Moment(None, ("○", MUTED), "x").now
+
+
+def test_a_time_is_told_by_the_clock_as_it_stood_then_where_the_clocks_have_changed_since():
+    """In New York the clocks went back an hour at 06:00 GitHub's time on November 1, 2026:
+    four hours behind it before, five after. Now is the 14th: five."""
+    there = ZoneInfo("America/New_York")
+    assert clock(instant(2026, 11, 1, 4, 30), NOW, there) == "Nov  1 00:30"      # not Oct 31 23:30, by today's five
+    assert clock(instant(2026, 10, 31, 16, 0), NOW, there) == "Oct 31 12:00"
+    assert clock(instant(2026, 11, 1, 7, 30), NOW, there) == "Nov  1 02:30"      # after they changed
+    assert clock(instant(2026, 11, 14, 15, 0), NOW, there) == "10:00"            # today, there
+    # and the other way, from summer back to a winter's day: five then, though four now
+    assert clock(instant(2026, 3, 1, 12, 0), instant(2026, 7, 4, 16, 0), there) == "Mar  1 07:00"
+
+
+def test_with_no_zone_named_a_time_is_told_by_this_macs_clock_and_by_its_rules(monkeypatch):
+    """This Mac's zone, as Python hands it over with the time now, is today's distance from
+    GitHub's time and no more. For the length of this test the Mac is in New York."""
+    summer = instant(2026, 7, 4, 20, 0)
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        assert clock(instant(2026, 11, 1, 4, 30), NOW) == "Nov  1 00:30"         # before the clocks changed,
+        assert clock(instant(2026, 11, 1, 7, 30), NOW) == "Nov  1 02:30"         # after,
+        assert clock(instant(2026, 11, 14, 15, 0), NOW) == "10:00"               # and today
+        assert clock(instant(2026, 7, 4, 16, 0), summer) == "12:00"              # a summer's day, in summer,
+        assert clock(instant(2026, 3, 1, 12, 0), summer) == "Mar  1 07:00"       # and a winter's, from it
+    finally:
+        monkeypatch.undo()
+        time.tzset()

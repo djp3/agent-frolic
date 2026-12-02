@@ -37,6 +37,24 @@ def review(who, state, at, id=None):
     return {**made, "id": id} if id else made
 
 
+EVENTS = {"asked": "ReviewRequestedEvent", "ready": "ReadyForReviewEvent", "draft": "ConvertToDraftEvent"}
+
+
+def event(kind, at, by, who=None):
+    """One thing in a pull request's timeline, the way GitHub's reply spells it: someone
+    "asked" to review, or the pull request marked "ready" or made a "draft". `who` is the
+    one asked: a login, or the reviewer as GitHub spells one that is no user."""
+    made = {"__typename": EVENTS[kind], "createdAt": at, "actor": {"login": by} if by else None}
+    if kind == "asked":
+        made["requestedReviewer"] = {"__typename": "User", "login": who} if isinstance(who, str) else who
+    return made
+
+
+def timeline(*events, more=0):
+    """A pull request's timeline in GitHub's reply; `more` of it are held there and not sent."""
+    return {"filteredCount": len(events) + more, "nodes": list(events)}
+
+
 def thread(resolved, by=None, under=None, review=None):
     """One review thread: whether it is resolved, who wrote its first comment (`by`), and
     the review that comment belongs to: whose it is (`under`) and its id (`review`)."""
@@ -90,6 +108,48 @@ def test_the_query_asks_the_login_of_every_kind_of_reviewer_that_has_one():
     for kind in ("User", "Bot", "Mannequin"):
         assert f"... on {kind} {{ login }}" in flat
     assert "... on Team { slug }" in flat
+
+
+def test_what_a_history_is_told_from_is_read_with_the_pull_request():
+    """Who was asked to review and when, when it was made a draft or marked ready, and when
+    its latest commit was made. One asked is named as in the list of those still asked."""
+    pr = parse_pull("o/r", node(17, "feature", reviewRequests={"nodes": [
+        {"requestedReviewer": {"__typename": "Team", "slug": "backend"}}]}, timelineItems=timeline(
+        event("ready", "2026-11-10T09:30:00Z", "alice"),
+        event("asked", "2026-11-10T09:31:00Z", "alice", "bob"),
+        event("asked", "2026-11-10T09:32:00Z", "alice", {"__typename": "Team", "slug": "backend"}),
+        event("asked", "2026-11-10T09:33:00Z", None, {"__typename": "Bot", "login": "copilot-pull-request-reviewer"}),
+        event("asked", "2026-11-10T09:34:00Z", "alice", None),
+        event("draft", "2026-11-11T09:00:00Z", "alice"),
+        {"__typename": "MergedEvent", "createdAt": "2026-11-12T09:00:00Z"}, None)))      # not asked for: left out
+    assert [(e.kind, e.by, e.who) for e in pr.events] == [
+        ("ready", "alice", ""), ("asked", "alice", "bob"), ("asked", "alice", "team/o/backend"),
+        ("asked", "ghost", "copilot-pull-request-reviewer"), ("asked", "alice", "a hidden reviewer"),
+        ("draft", "alice", "")]
+    assert pr.events[2].who in pr.asked                                 # the same team, by the same name
+    assert pr.events[0].at == datetime(2026, 11, 10, 9, 30, tzinfo=timezone.utc)
+    assert pr.committed == datetime(2026, 11, 14, 14, 0, tzinfo=timezone.utc) and not pr.events_cut
+    bare = parse_pull("o/r", node(18, "other", commits={"nodes": []}))    # a reply without any of it
+    assert (bare.events, bare.events_cut, bare.committed) == ([], False, None)
+
+
+def test_a_timeline_longer_than_what_is_read_says_so():
+    """The latest hundred are read. GitHub says how many there are: with more, the earliest
+    are not here, and what is told of how it began would be a guess."""
+    asked = [event("asked", f"2026-11-10T09:{minute:02d}:00Z", "alice", "bob") for minute in range(3)]
+    assert parse_pull("o/r", node(17, "feature", timelineItems=timeline(*asked, more=4))).events_cut
+    assert not parse_pull("o/r", node(17, "feature", timelineItems=timeline(*asked))).events_cut
+    assert not parse_pull("o/r", node(17, "feature", timelineItems={"nodes": asked})).events_cut
+
+
+def test_the_query_asks_for_the_timeline_and_no_more_of_it_than_a_history_tells():
+    flat = " ".join(QUERY.split())
+    assert ("timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT, "
+            "CONVERT_TO_DRAFT_EVENT]) { filteredCount nodes { __typename") in flat
+    for kind in ("ReviewRequestedEvent", "ReadyForReviewEvent", "ConvertToDraftEvent"):
+        assert f"... on {kind} {{ createdAt actor {{ login }}" in flat
+    assert flat.count("... on Team { slug }") == 2 and flat.count("... on Bot { login }") == 2
+    assert "committedDate" in flat and pulls._EVENTS in PULL_QUERY       # one read on its own has it too
 
 
 def test_a_pull_requests_page_is_built_from_its_repository_and_number():
@@ -201,6 +261,25 @@ def test_the_rules_of_a_trail():
     # A thread whose review is not named goes to that reviewer's latest review that is not an approval.
     assert trail_of("bob", [review("bob", "CHANGES_REQUESTED", at(1), "A"), review("bob", "APPROVED", at(2), "B")],
                     [thread(False, by="bob")])[1] == [("changes", 1, 1), ("approved", 0, 0)]
+
+
+def test_when_a_reviewer_first_reviewed_is_kept_though_the_trail_has_one_step_for_a_run_of_reviews():
+    """Two approvals in a row are one step, timed by the second. A comment that began no
+    thread has no step at all. Both were reviews: the first of them is when they began."""
+    twice = [review("bob", "APPROVED", "2026-11-11T10:00:00Z", id="R1"),
+             review("bob", "APPROVED", "2026-11-13T10:00:00Z", id="R2")]
+    pr = parse_pull("o/r", node(17, "feature", latestOpinionatedReviews={"nodes": twice[1:]},
+                                latestReviews={"nodes": twice[1:]}, reviews={"nodes": twice}))
+    bob = pr.reviews[0]
+    assert [(step.state, step.at.day) for step in bob.trail] == [("approved", 13)] and bob.first.day == 11
+    replied = [review("carol", "COMMENTED", "2026-11-10T10:00:00Z", id="R3"),          # a reply in a thread
+               review("carol", "CHANGES_REQUESTED", "2026-11-12T10:00:00Z", id="R4")]
+    pr = parse_pull("o/r", node(17, "feature", latestOpinionatedReviews={"nodes": replied[1:]},
+                                latestReviews={"nodes": replied[1:]}, reviews={"nodes": replied}))
+    carol = pr.reviews[0]
+    assert [(step.state, step.at.day) for step in carol.trail] == [("changes", 12)] and carol.first.day == 10
+    alone = parse_pull("o/r", node(17, "feature", latestReviews={"nodes": twice[1:]}))   # no list of reviews:
+    assert alone.reviews[0].first == alone.reviews[0].at                                  # their latest word is all
 
 
 def test_without_the_list_of_reviews_the_trail_is_the_latest_word():

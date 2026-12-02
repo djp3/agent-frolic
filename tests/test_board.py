@@ -12,6 +12,7 @@ import time
 import urllib.request
 import webbrowser
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from rich.cells import cell_len
@@ -26,9 +27,9 @@ from githubapi import Team
 from grange import Reported
 from standins import (AUTHTOKEN, TOKEN, FakeBrowser, FakeClipboard, FakeGitHub, FakePulls, age, drive, screen,
                       settle, until)
-from test_pulls import node, review
+from test_pulls import event, node, review, thread, timeline
 from textual._xterm_parser import XTermParser
-from textual.events import MouseEvent, MouseScrollDown, MouseScrollUp
+from textual.events import MouseEvent, MouseMove, MouseScrollDown, MouseScrollUp
 from webhook import sign
 
 TIP, OLD = "a1b2c3d" + "0" * 33, "c3d4e5f" + "0" * 33
@@ -2295,3 +2296,441 @@ async def test_on_a_narrow_board_names_drop_out_the_viewers_agents_stay_and_the_
         assert app.board.focus == board.Focus() and app.board.on_strip == {"djp3", "mira"}
         assert rows[0].rstrip().endswith("…") and "jonas" not in "\n".join(rows)
         assert sum(row.split("│")[0].count("agent-frolic") for row in rows[1:]) == 11     # and still not folded
+
+
+# ---- the tip: a pull request's history, where the pointer rests ------------------------------
+
+def a_board_with_a_history():
+    """a_board(), and GitHub's record of what happened on #12: bob was asked, commented,
+    and was asked again."""
+    a_board()
+    FakePulls.open_["djp3/agent-frolic"][0] = node(
+        12, "client", author={"login": "djp3"}, baseRefOid=TIP, title="GraphQL client",
+        reviewRequests=ask("bob"), updatedAt="2026-11-13T16:00:00Z",
+        latestReviews={"nodes": [review("bob", "COMMENTED", "2026-11-12T10:05:00Z")]},
+        reviews={"nodes": [review("bob", "COMMENTED", "2026-11-12T10:05:00Z", id="R1")]},
+        reviewThreads={"totalCount": 5, "nodes": [thread(False, review="R1", under="bob")] * 3
+                       + [thread(True, review="R1", under="bob")] * 2},
+        timelineItems=timeline(event("asked", "2026-11-12T10:00:00Z", "djp3", "bob"),
+                               event("asked", "2026-11-13T15:00:00Z", "djp3", "bob")))
+
+
+async def point(pilot, over, offset):
+    """Move the pointer to a cell of a widget with no button held, as the terminal reports
+    it: one SGR mouse report, which names no widget. Returns the screen cell."""
+    widget = pilot.app.screen.query_one(over)
+    x, y = widget.region.x + offset[0], widget.region.y + offset[1]
+    await point_at(pilot, x, y)
+    return x, y
+
+
+async def point_at(pilot, x, y):
+    moves = [e for e in XTermParser().feed(f"\x1b[<35;{x + 1};{y + 1}M") if isinstance(e, MouseMove)]
+    assert len(moves) == 1 and moves[0].widget is None and (moves[0].screen_x, moves[0].screen_y) == (x, y)
+    pilot.app.post_message(moves[0])
+    await pilot.pause()
+    await pilot.pause()
+
+
+async def rest(pilot, seconds=board.HOVER_S):
+    """Let the pointer rest where it is: as if `seconds` more had gone by since it last
+    moved, and the board had been drawn since."""
+    deck = pilot.app.board
+    if deck.rest is not None:
+        deck.rest -= seconds
+    deck.draw()
+    await pilot.pause()
+
+
+def tip(app) -> list[str]:
+    """The tip as it is on screen, frame and all, top to bottom; nothing while it is down."""
+    box = app.board.query_one("#tip")
+    if not box.display:
+        return []
+    strips = app.screen._compositor.render_strips()
+    return [strips[y].crop(box.region.x, box.region.right).text for y in range(box.region.y, box.region.bottom)]
+
+
+def at_noon(monkeypatch, zone=timezone.utc):
+    """A history tells its times by this Mac's clock, in its zone: here it is the stand-in
+    pull requests' own day, and the zone is theirs (`zone`; None leaves it this Mac's)."""
+    monkeypatch.setattr(board, "the_time", lambda: datetime(2026, 11, 14, 16, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(board, "ZONE", zone)
+
+
+@drive
+async def test_the_pointer_resting_on_a_pull_request_brings_up_its_history_after_a_pause(isolated, monkeypatch):
+    at_noon(monkeypatch)
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        assert board.HOVER_S >= 2                                         # a pause to notice, not a flicker
+        x, y = await point(pilot, "#map", (70, row_of(deck, 12)))
+        assert tip(app) == []                                             # not as the pointer arrives,
+        await rest(pilot, board.HOVER_S - 0.2)
+        assert tip(app) == []                                             # nor a moment before the pause is over
+        await rest(pilot, 0.3)
+        assert tip(app) == [
+            "╭──────────────────────────────────────────────────────────────────────────╮",
+            "│ agent-frolic#12 GraphQL client                                           │",
+            "│ time          event                            status                    │",
+            "│ Nov 10 09:00  ○ you opened it                                            │",
+            "│ Nov 12 10:00  ◔ you asked bob to review                                  │",
+            "│ Nov 12 10:05  ◇ bob commented                  5 comments, 3 to resolve  │",
+            "│ Nov 13 15:00  ◔ you asked bob to review again  no answer yet             │",
+            "│        14:00  ✓ latest commit bbbbbbb          checks pass               │",
+            "│          now  ↻ re-review asked                waits on bob to re-review │",
+            "╰──────────────────────────────────────────────────────────────────────────╯"]
+        # under the row it is about, from the pointer's column: the marks it explains stay in sight
+        box = deck.query_one("#tip").region
+        assert (box.x, box.y) == (x, y + 1)
+        assert "↻ #12 GraphQL client" in line(app, "#12 GraphQL") and "◇◔ bob  ◇3" in line(app, "#12 GraphQL")
+        # its marks have the colors they have on the row, and how it stands now is lit
+        assert (theme.SERIOUS.lower(), theme.RAISED.lower()) in colors(app, "bob commented")
+        assert (theme.WARN.lower(), theme.RAISED.lower()) in colors(app, "re-review asked   ")
+        # resting there selects nothing: the drawer is still on the one that was selected
+        assert deck.sel == ("djp3/agent-frolic", 12) and deck.tipped == ("djp3/agent-frolic", 12)
+
+
+@drive
+async def test_a_pointer_on_its_way_across_the_board_brings_nothing_up(isolated):
+    """Each move starts the pause over, on the same pull request too: it is the pointer at
+    rest that asks."""
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        for number in (12, 13, 9, 16, 143):                               # down the list, a second on each
+            await point(pilot, "#map", (70, row_of(deck, number)))
+            await rest(pilot, 1.0)
+            assert tip(app) == []
+        for x in range(60, 66):                                           # and along one row, a second a cell
+            await point(pilot, "#map", (x, row_of(deck, 12)))
+            await rest(pilot, 1.0)
+            assert tip(app) == []
+        await rest(pilot, 1.1)                                            # it stops: the pause runs out
+        assert "agent-frolic#12 GraphQL client" in tip(app)[1]
+
+
+@drive
+async def test_the_history_stays_while_the_pointer_is_on_its_pull_request_and_goes_as_it_leaves(isolated):
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        await point(pilot, "#map", (70, row_of(deck, 13)))
+        await rest(pilot)
+        up = tip(app)
+        assert "agent-frolic#13 Review state" in up[1]
+        where = deck.query_one("#tip").region
+        assert where.y == deck.query_one("#map").region.y + row_of(deck, 13, part=1) + 1      # under its last line
+        for offset in ((90, row_of(deck, 13)), (5, row_of(deck, 13, part=1)), (120, row_of(deck, 13, part=1))):
+            await point(pilot, "#map", offset)                            # along it, and onto its other line
+            await rest(pilot, 0.1)
+            assert tip(app) == up and deck.query_one("#tip").region == where     # it stays, and stays put
+        await point(pilot, "#map", (70, row_of(deck, 12)))                # onto the next one: gone at once,
+        assert tip(app) == []
+        await rest(pilot, board.HOVER_S - 0.2)
+        assert tip(app) == []                                             # and that one's comes after its own pause
+        await rest(pilot, 0.3)
+        assert "agent-frolic#12 GraphQL client" in tip(app)[1]
+        rule = next(i for i, drawn in enumerate(deck.lines()) if drawn.row.pull is None) - deck.top
+        await point(pilot, "#map", (70, rule))                            # onto a rule: gone, and nothing comes
+        await rest(pilot, 10)
+        assert tip(app) == [] and deck.tipped is None
+
+
+@drive
+async def test_a_key_a_press_or_the_wheel_puts_the_history_away_until_the_pointer_moves(isolated):
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+
+        async def up_again(x):
+            await point(pilot, "#map", (x, row_of(deck, 9)))
+            await rest(pilot)
+            assert "agent-frolic#9 Jira client" in tip(app)[1]
+
+        await up_again(70)
+        await pilot.press("down")                                         # a key does what it does,
+        await pilot.pause()
+        assert deck.sel == ("djp3/agent-frolic", 13) and tip(app) == []   # and the history is put away
+        await rest(pilot, 30)
+        assert tip(app) == []                                             # for as long as the pointer lies there
+        await up_again(71)                                                # it moves, and rests: asked for again
+        await click(pilot, "#map", (70, row_of(deck, 9)))                 # a press picks what is under it,
+        assert deck.sel == ("djp3/agent-frolic", 9) and tip(app) == []
+        await rest(pilot, 30)
+        assert tip(app) == []
+        await up_again(72)
+        await wheel(pilot, MouseScrollDown, over="#map", offset=(72, row_of(deck, 9)))
+        assert tip(app) == []                                             # a turn of the wheel, though this list
+        await rest(pilot, 30)                                             # is all in view and does not move
+        assert tip(app) == []
+        # Another screen over the board, and back: where the pointer went meanwhile was not heard
+        # here. (Opened as the app opens it, not with the board's own key, which is a key.)
+        await point(pilot, "#map", (73, row_of(deck, 9)))
+        await rest(pilot, 1.0)
+        app.action_setup()
+        await pilot.pause()
+        assert app.screen is app.setup
+        await pilot.press("s")
+        await settle(app, pilot)
+        assert app.screen is deck and deck.pointer == (deck.query_one("#map").region.x + 73,
+                                                       deck.query_one("#map").region.y + row_of(deck, 9))
+        await rest(pilot, 30)
+        assert tip(app) == []                                             # it lies where it lay, and asks nothing
+        await up_again(74)
+
+
+@drive
+async def test_the_history_shows_where_a_pull_request_needs_effort_too(isolated):
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        at = deck.effort_rows.index(("djp3/agent-frolic", 12))
+        x, y = await point(pilot, "#effort", (12, 2 + at))                 # the pane's padding, its heading, the row
+        assert "agent-frolic#12 bob · re-review" in screen(app).splitlines()[y]
+        await rest(pilot)
+        assert "agent-frolic#12 GraphQL client" in tip(app)[1]
+        # no room under it there, at the screen's foot: it goes over it, and the row stays in sight
+        box = deck.query_one("#tip").region
+        assert box.bottom == y and "agent-frolic#12 bob · re-review" in screen(app).splitlines()[y]
+        await point(pilot, "#effort", (12, 1))                            # onto the pane's heading: gone
+        assert tip(app) == []
+
+
+@drive
+async def test_a_pointer_at_the_windows_edge_or_off_every_pull_request_brings_nothing_up(isolated):
+    """The app's window reports a pointer that leaves it at its edge, where it went out: the
+    outermost cells are the way out, and no place to rest."""
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        wide, tall = app.size
+        edge = ([(x, y) for x in range(wide) for y in (0, tall - 1)]
+                + [(x, y) for y in range(tall) for x in (0, wide - 1)])
+        assert all(deck.under(x, y) is None for x, y in edge)
+        within = {deck.under(x, y) for x in range(wide) for y in range(tall)}
+        assert within >= set(deck.keys())                                 # and inside them, every one is found
+        x, y = await point(pilot, "#map", (70, row_of(deck, 12)))
+        await rest(pilot)
+        assert tip(app) != []
+        await point_at(pilot, wide - 1, y)                                # out by the right edge, on its row
+        assert tip(app) == []
+        await rest(pilot, 30)
+        assert tip(app) == []
+        for over, offset in (("#strip", (3, 0)), ("#drawer", (10, 3)), ("#tabs", (5, 0)), ("#head", (60, 0))):
+            await point(pilot, over, offset)                              # the cards, the drawer, the top line
+            await rest(pilot, 30)
+            assert tip(app) == []
+
+
+@drive
+async def test_what_comes_under_a_pointer_that_did_not_move_was_not_pointed_at(isolated):
+    """The list moves under it: a reading brought a pull request, or the list followed the
+    selection. Nobody rested the pointer on what is there now."""
+    a_long_board()
+    app = main.Frolic()
+    async with app.run_test(size=(150, 34)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        x, y = await point(pilot, "#map", (70, row_of(deck, 3)))
+        await rest(pilot, 1.0)
+        deck.top, deck.roam = deck.top + 2, True                          # two lines up, under the pointer
+        await rest(pilot, 30)
+        assert deck.under(x, y) == ("djp3/agent-frolic", 5) and tip(app) == []
+        await rest(pilot, 30)
+        assert tip(app) == []
+        await point_at(pilot, x + 1, y)                                   # it moves, and rests on that one
+        await rest(pilot)
+        assert "agent-frolic#5 First change 5" in tip(app)[1]
+        deck.top += 1                                                     # and with its history up, the same
+        await rest(pilot, 30)
+        assert tip(app) == []
+
+
+@drive
+async def test_no_history_under_the_menu_or_while_the_window_is_not_in_front(isolated):
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        await pilot.press("m")
+        await point(pilot, "#map", (90, row_of(deck, 16)))                # beside the menu, on a pull request
+        await rest(pilot, 30)
+        assert deck.menu_open and tip(app) == []
+        await pilot.press("escape")
+        await rest(pilot, 30)
+        assert tip(app) == []                                             # closing it is a key: none until it moves
+        await point(pilot, "#map", (91, row_of(deck, 16)))
+        await rest(pilot)
+        assert "agent-frolic#16 Transcript reader" in tip(app)[1]
+        app.app_focus = False                                             # another app's window comes to the front
+        await rest(pilot, 0)
+        assert tip(app) == []
+        app.app_focus = True                                              # and this one again
+        await rest(pilot, 30)
+        assert tip(app) == []
+        await point(pilot, "#map", (92, row_of(deck, 16)))
+        await rest(pilot)
+        assert tip(app) != []
+
+
+@drive
+async def test_the_history_is_drawn_again_with_the_board_and_goes_with_its_pull_request(isolated):
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(160, 46)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        await point(pilot, "#map", (70, row_of(deck, 9)))
+        await rest(pilot)
+        assert any("you were asked to review" in row and "no answer yet" in row for row in tip(app))
+        answered = review("djp3", "APPROVED", "2026-11-14T15:30:00Z")
+        FakePulls.open_["djp3/agent-frolic"][2] = node(
+            9, "jira", author={"login": "mira"}, baseRefOid=OLD, title="Jira client", reviewDecision="APPROVED",
+            latestOpinionatedReviews={"nodes": [answered]}, updatedAt="2026-11-14T15:30:00Z")
+        await pilot.press("u")                                            # read again (a key: so point again)
+        await settle(app, pilot)
+        await point(pilot, "#map", (71, row_of(deck, 9)))
+        await rest(pilot)
+        said = "\n".join(tip(app))
+        assert "✓ you approved" in said and "you were asked" not in said and "▲ ready to merge" in said
+        FakePulls.open_["djp3/agent-frolic"].pop(2)                       # merged: it is gone from the list,
+        app.read_at = {key: 0.0 for key in app.read_at}                   # at the next reading on the timer
+        await until(pilot, lambda: ("djp3/agent-frolic", 9) not in deck.keys())
+        await rest(pilot, 0)
+        assert tip(app) == [] and deck.tipped is None                     # and its history with it
+
+
+@drive
+async def test_the_history_tells_each_time_by_this_macs_clock_as_it_stood_then(isolated, monkeypatch):
+    """For the length of this test the Mac is in New York, where the clocks went back an
+    hour on November 1, 2026: #12 was opened the day before, and bob was asked after."""
+    at_noon(monkeypatch, zone=None)
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        assert board.the_time().utcoffset().total_seconds() == 0          # now is a moment: it brings no zone
+        a_board_with_a_history()
+        FakePulls.open_["djp3/agent-frolic"][0]["createdAt"] = "2026-10-31T16:00:00Z"
+        app = main.Frolic()
+        async with app.run_test(size=(160, 46)) as pilot:
+            await settle(app, pilot)
+            await point(pilot, "#map", (70, row_of(app.board, 12)))
+            await rest(pilot)
+            rows = [row.strip("│ ") for row in tip(app)]
+            assert rows[3].startswith("Oct 31 12:00  ○ you opened it")                 # four hours behind then,
+            assert rows[4].startswith("Nov 12 05:00  ◔ you asked bob to review")       # five since,
+            assert rows[7].startswith("09:00  ✓ latest commit")                        # and today
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def moments(count):
+    """A history of `count` lines: opened, some reviews, and how it stands."""
+    at = lambda day: datetime(2026, 11, day, 9, 30, tzinfo=timezone.utc)                # noqa: E731
+    middle = [board.Moment(at(2 + n), ("◆", theme.GOOD), f"reviewer{n} commented", "1 comment, resolved")
+              for n in range(count - 2)]
+    return [board.Moment(at(1), ("○", theme.MUTED), "mira opened it"), *middle,
+            board.Moment(None, ("◔", theme.WARN), "in review", "waits on you to merge", now=True)]
+
+
+NOON = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)
+
+
+def test_a_history_is_laid_out_in_columns_with_its_times_by_their_right_ends():
+    today = datetime(2026, 11, 14, 9, 5, tzinfo=timezone.utc)
+    card = board.history_card("#7", "A title", moments(4)[:2] + [
+        board.Moment(today, ("✓", theme.GOOD), "latest commit abc1234", "checks pass"),
+        board.Moment(None, ("◔", theme.WARN), "bob was asked to review", "no answer yet"),
+        moments(4)[-1]], 100, 12, NOON, timezone.utc)
+    assert card.text().plain.splitlines() == [
+        "#7 A title",
+        "time          event                      status",
+        "Nov  1 09:30  ○ mira opened it",
+        "Nov  2 09:30  ◆ reviewer0 commented      1 comment, resolved",
+        "       09:05  ✓ latest commit abc1234    checks pass",              # today: the hour alone
+        "              ◔ bob was asked to review  no answer yet",            # no time is known for it
+        "         now  ◔ in review                waits on you to merge"]
+    assert (card.width, card.height) == (62, 7)
+    # nothing came of anything: no column for it, and the card is as wide as its longest line
+    stands = board.Moment(None, ("○", theme.MUTED), "open", now=True)
+    bare = board.history_card("#7", "A title", [moments(2)[0], stands], 100, 12, NOON, timezone.utc)
+    assert bare.text().plain.splitlines() == ["#7 A title", "time          event", "Nov  1 09:30  ○ mira opened it",
+                                              "         now  ○ open"]
+    assert bare.width == len("Nov  1 09:30  ○ mira opened it")
+
+
+def test_a_long_history_keeps_how_it_began_and_its_latest_lines_and_says_how_many_are_left_out():
+    lines = board.history_card("#7", "A title", moments(30), 100, 12, NOON, timezone.utc).text().plain.splitlines()
+    assert len(lines) == 2 + 12 and "mira opened it" in lines[2]
+    assert lines[3].split() == ["…", "19", "more"]                         # 30, less the first and the last ten
+    assert [row.split()[4] for row in lines[4:-1]] == [f"reviewer{n}" for n in range(19, 28)]
+    assert lines[-1].split()[:4] == ["now", "◔", "in", "review"]
+    exact = board.history_card("#7", "A title", moments(12), 100, 12, NOON, timezone.utc).text().plain
+    assert "more" not in exact and exact.count("commented") == 10          # twelve fit in twelve
+    # however little room: how it began, that there is more, and how it stands
+    least = board.history_card("#7", "A title", moments(30), 100, 0, NOON, timezone.utc).text().plain.splitlines()
+    assert [row.split()[-3:] for row in least[2:]] == [["mira", "opened", "it"], ["…", "28", "more"],
+                                                       ["you", "to", "merge"]]
+
+
+def test_a_history_too_wide_for_its_room_is_cut_the_wider_of_what_happened_and_what_came_of_it_first():
+    long = [board.Moment(datetime(2026, 11, 2, 9, 30, tzinfo=timezone.utc), ("◔", theme.WARN),
+                         "someone-with-a-long-name asked another-with-a-long-name to review again", "no answer yet"),
+            board.Moment(None, ("◔", theme.WARN), "in review",
+                         "waits on another-with-a-long-name, a-third-with-one to re-review", now=True)]
+    for room in (140, 100, 80, 60, 50):
+        card = board.history_card("acme-web-console#143", "A title that says a good deal about the change", long,
+                                  room, 12, NOON, timezone.utc)
+        rows = card.text().plain.splitlines()
+        assert card.width <= room and all(cell_len(row) <= room for row in rows)
+        assert rows[2].startswith("Nov  2 09:30  ◔ someone-with")
+        assert rows[3].startswith("         now  ◔ in review")
+    whole = board.history_card("#7", "t", long, 160, 12, NOON, timezone.utc).text().plain
+    assert "…" not in whole                                                # room for all of it
+    narrow = board.history_card("#7", "t", long, 60, 12, NOON, timezone.utc).text().plain.splitlines()
+    assert narrow[2].count("…") == 1 and narrow[3].count("…") == 1         # each cut in its own column
+    assert narrow[2].index("no answer yet") == narrow[3].index("waits on") == narrow[1].index("status")
+
+
+def test_the_tip_goes_under_what_it_is_about_or_over_it_and_starts_at_the_pointer():
+    screen_ = (160, 46)
+    assert board.tip_place(screen_, (76, 10), (9, 9), 70) == (70, 10)       # under the row, from the pointer
+    assert board.tip_place(screen_, (76, 10), (9, 10), 70) == (70, 11)      # under the last of its lines
+    assert board.tip_place(screen_, (76, 10), (35, 35), 70) == (70, 36)     # it just fits under: to the foot
+    assert board.tip_place(screen_, (76, 10), (36, 37), 70) == (70, 26)     # no room under: over its first line
+    assert board.tip_place(screen_, (76, 10), (9, 9), 120) == (84, 10)      # as far left as it must go to fit
+    assert board.tip_place(screen_, (200, 10), (9, 9), 120) == (0, 10)      # wider than the screen: from its edge
+    # a screen with room neither under nor over: at the foot, over the row, since somewhere it must go
+    assert board.tip_place((80, 12), (40, 10), (5, 5), 10) == (10, 2)
+    assert board.tip_place((80, 8), (40, 10), (5, 5), 10) == (10, 0)
+
+
+@drive
+async def test_in_a_small_window_the_history_fits_the_window(isolated):
+    a_board_with_a_history()
+    app = main.Frolic()
+    async with app.run_test(size=(62, 24)) as pilot:
+        await settle(app, pilot)
+        deck = app.board
+        await point(pilot, "#map", (55, row_of(deck, 12)))
+        await rest(pilot)
+        box = deck.query_one("#tip").region
+        assert tip(app) and 0 <= box.x and box.right <= 62 and 0 <= box.y and box.bottom <= 24
+        assert all(cell_len(row) == box.width for row in tip(app))
+        assert "#12 GraphQL client" in tip(app)[1] and "now  ↻ re-review asked" in tip(app)[-2]

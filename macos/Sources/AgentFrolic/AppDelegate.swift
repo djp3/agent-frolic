@@ -25,8 +25,58 @@ enum Theme {
 /// The terminal view, taking the click that brings the window forward as a click too. AppKit
 /// spends the first click on a window in the background on activating it, so picking a row
 /// from another app would take two clicks; this way the board gets that first one.
+///
+/// And it says when the pointer leaves it. A terminal reports where the pointer moves to and
+/// has no word for it going away, so the board would take a pointer that had left the window
+/// for one resting where it was last seen, and bring up the history of the pull request there
+/// (board.py, the tip). As the pointer goes, the view reports one more move: to the place on
+/// its own edge nearest where the pointer went out (PointerLeaving). The board shows no tip
+/// for a pointer in its outermost cells.
 final class FirstClickTerminalView: LocalProcessTerminalView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private let leaving = PointerLeaving()
+    /// Tells `leaving` when the pointer goes out of this view, whatever size the window has
+    /// by then and whether or not the app is in front. SwiftTerm keeps an area of its own,
+    /// but lays it out once, when the board first asks for the pointer's moves, and not
+    /// again when the window is resized.
+    private var edge: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard edge == nil else { return }
+        leaving.view = self
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+                                  owner: leaving, userInfo: nil)
+        addTrackingArea(area)
+        edge = area
+    }
+}
+
+/// Hears the pointer leave the terminal view, and has the view report where it went out.
+/// It is not the view itself: what a view does when the pointer leaves is SwiftTerm's, and
+/// SwiftTerm does not let that be changed from outside.
+final class PointerLeaving: NSResponder {
+    weak var view: TerminalView?
+
+    /// The view reports a move as it would one the pointer made. SwiftTerm sends it on only
+    /// when the board has asked for the pointer's moves, and only for a place inside the
+    /// view: so the place reported is a point's width inside the edge.
+    override func mouseExited(with event: NSEvent) {
+        guard let view, let window = view.window else { return }
+        let out = view.convert(event.locationInWindow, from: nil)
+        let inside = view.bounds.insetBy(dx: 1, dy: 1)
+        let edge = NSPoint(x: min(max(out.x, inside.minX), inside.maxX),
+                           y: min(max(out.y, inside.minY), inside.maxY))
+        guard let move = NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(edge, to: nil),
+                                            modifierFlags: [], timestamp: event.timestamp,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: 0, pressure: 0)
+        else { return }
+        view.mouseMoved(with: move)
+    }
+
+    override func mouseEntered(with event: NSEvent) {}
 }
 
 /// Hosts the Python TUI (agent-frolic-core, a PyInstaller build of main.py) inside a

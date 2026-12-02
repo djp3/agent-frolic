@@ -6,14 +6,16 @@ The open pull requests of a repository, as GitHub records them.
 One GraphQL query per repository (per page of 50) brings everything the picture needs:
 who wrote each pull request, who was asked to review and has not answered, each reviewer's
 latest word, how many review comments are still to resolve, whether the checks pass,
-whether it can merge, and which branch it is based on. Nothing here is guessed or inferred
-from anything but GitHub's records.
+whether it can merge, and which branch it is based on. And what its history is told from
+(picture.history): when it was opened, when its latest commit was made, and when someone
+was asked to review it, or it was made a draft or marked ready (`Event`). Nothing here is
+guessed or inferred from anything but GitHub's records.
 
-GitHub prices a query by what it could bring, not by what it does: fifty pull requests with
-a hundred review threads each come to 53 of the hour's 5000 points, in a repository with one
-pull request as in one with fifty. So when it is known which pull request changed (a webhook
-delivery names it), that one is read on its own (`fetch_pull`, a point or so) and put in
-place of what was held of it (`with_pulls`).
+GitHub prices a query by what it could bring, not by what it does: by its rule, fifty pull
+requests with a hundred review threads each come to 54 of the hour's 5000 points, in a
+repository with one pull request as in one with fifty. So when it is known which pull
+request changed (a webhook delivery names it), that one is read on its own (`fetch_pull`, a
+point or so) and put in place of what was held of it (`with_pulls`).
 
 Stacks come from the branches: a pull request whose base branch is the head branch of
 another open pull request in the same repository sits on top of that one.
@@ -61,6 +63,19 @@ MOST_THREADS = 1000               # review threads read per pull request; any be
 # What is read of each review thread: whether it is resolved, and who began it.
 _THREAD = "isResolved comments(first: 1) { nodes { author { login } pullRequestReview { id author { login } } } }"
 
+# What is read of a pull request's history besides its reviews: each time someone was asked
+# to review it, and each time it was made a draft or marked ready (`_events`). The latest
+# hundred: a pull request with more has lost the earliest of them here (`events_cut`).
+_EVENTS = """timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT,
+                                                 CONVERT_TO_DRAFT_EVENT]) {
+          filteredCount
+          nodes { __typename
+            ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer {
+              __typename ... on User { login } ... on Bot { login } ... on Mannequin { login }
+              ... on Team { slug } } }
+            ... on ReadyForReviewEvent { createdAt actor { login } }
+            ... on ConvertToDraftEvent { createdAt actor { login } } } }"""
+
 # What is read of each pull request.
 _PULL = """number title url isDraft createdAt updatedAt
         author { login }
@@ -75,7 +90,8 @@ _PULL = """number title url isDraft createdAt updatedAt
         latestReviews(first: 30) { nodes { author { login } state submittedAt } }
         reviews(last: 100) { nodes { id author { login } state submittedAt } }
         reviewThreads(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { %s } }
-        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }""" % _THREAD
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
+        %s""" % (_THREAD, _EVENTS)
 
 QUERY = """
 query($owner: String!, $name: String!, $page: Int!, $cursor: String) {
@@ -155,6 +171,7 @@ _CHECKS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "ru
            "EXPECTED": "running"}
 _MERGEABLE = {"MERGEABLE": "yes", "CONFLICTING": "conflict", "UNKNOWN": "unknown"}
 _DECISION = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes", "REVIEW_REQUIRED": "review required"}
+_EVENT = {"ReviewRequestedEvent": "asked", "ReadyForReviewEvent": "ready", "ConvertToDraftEvent": "draft"}
 # How the author is tied to the repository, when that tie gives them no rights in it.
 _OUTSIDE = {"CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", "NONE"}
 # The viewer's permission in a repository -> (may ask for a review, may merge).
@@ -215,6 +232,19 @@ class Review:
     threads: int = 0              # the comment threads this reviewer began
     open: int = 0                 # how many of those are still to resolve
     trail: list[Step] = field(default_factory=list)      # what they said along the way, oldest first
+    first: datetime | None = None                        # when they first reviewed it at all. The trail
+                                                         # cannot say: a run of reviews of one kind is one
+                                                         # step there, timed by the last of them
+
+
+@dataclass
+class Event:
+    """Something that happened on a pull request and is no review: someone was asked to
+    review it, or it was made a draft, or marked ready for review."""
+    kind: str                     # "asked" | "ready" | "draft"
+    at: datetime | None
+    by: str                       # who did it; "ghost" when GitHub does not say
+    who: str = ""                 # for "asked": who was asked, named as in `PullRequest.asked`
 
 
 @dataclass
@@ -244,6 +274,10 @@ class PullRequest:
     checks: str = "none"          # "pass" | "fail" | "running" | "none"
     can_ask: bool = True          # the author has the rights here to ask someone to review
     can_merge: bool = True        # the author has the rights here to merge
+    committed: datetime | None = None                    # when its latest commit was made
+    events: list[Event] = field(default_factory=list)    # who was asked to review it and when, and when
+                                                          # it was made a draft or marked ready, oldest first
+    events_cut: bool = False      # GitHub holds more of those than were read: the earliest are not here
     parent: int = 0               # the pull request this one is stacked on, 0 when it stands on a branch
     children: list[int] = field(default_factory=list)
     depth: int = 0                # 0 on a branch, 1 on a pull request, 2 on one of those, …
@@ -347,7 +381,12 @@ def _trails(node: dict, reviews: list[Review], threads: list) -> None:
         round of those is a step of its own;
       • a thread belongs to the review it was begun in. When GitHub does not say which,
         it goes to that reviewer's latest review that is not an approval.
-    Without the list of reviews the trail is one step: their latest word."""
+    Without the list of reviews the trail is one step: their latest word.
+
+    A step that stands for several reviews has the time of the last of them, and a review
+    left out has no step. So when a reviewer first reviewed is kept beside the trail
+    (`Review.first`), from every review they submitted: it is what says whether an asking
+    was the first or came after they had reviewed (picture.history)."""
     by_name = {known_as(review.who).lower(): review for review in reviews}
     made: dict[str, list[Step]] = {}                             # reviewer -> one Step per review, for now
     by_id: dict[str, Step] = {}
@@ -376,6 +415,7 @@ def _trails(node: dict, reviews: list[Review], threads: list) -> None:
     for who, review in by_name.items():
         every = made[who]
         review.threads, review.open = sum(s.threads for s in every), sum(s.open for s in every)
+        review.first = min((step.at for step in every if step.at is not None), default=None)
         said = [step for step in every if step.state != "commented" or step.threads] or every[-1:]
         trail: list[Step] = []
         for step in said:                                        # folded into copies: `every` is counted above
@@ -399,17 +439,40 @@ def _asked(node: dict, org: str) -> list[str]:
     telling its author to ask."""
     out = []
     for item in (node.get("reviewRequests") or {}).get("nodes") or []:
-        reviewer = (item or {}).get("requestedReviewer")
-        if reviewer is None:
-            if HIDDEN not in out:
-                out.append(HIDDEN)
-        elif reviewer.get("login"):
-            out.append(reviewer["login"])
-        elif reviewer.get("slug"):
-            out.append(team_of(org, reviewer["slug"]))
-        elif reviewer.get("__typename"):
-            out.append(reviewer["__typename"].lower())           # a kind this query does not name
+        who = _named((item or {}).get("requestedReviewer"), org)
+        if who and (who != HIDDEN or HIDDEN not in out):
+            out.append(who)
     return out
+
+
+def _named(reviewer: dict | None, org: str) -> str:
+    """One asked to review, as they are named here: a login, a team of `org` as
+    "team/org/slug", HIDDEN for one GitHub leaves out, and for a kind the query does not
+    name, that kind's name. "" when GitHub says none of it."""
+    if reviewer is None:
+        return HIDDEN
+    if reviewer.get("login"):
+        return reviewer["login"]
+    if reviewer.get("slug"):
+        return team_of(org, reviewer["slug"])
+    return (reviewer.get("__typename") or "").lower()
+
+
+def _events(node: dict, org: str) -> tuple[list[Event], bool]:
+    """What happened on a pull request besides its reviews, in GitHub's order, oldest
+    first: each time someone was asked to review it, and each time it was made a draft or
+    marked ready. And whether GitHub holds more of those than it sent: the earliest are
+    then missing. One asked is named as `_asked` names them, so the two can be matched."""
+    items = node.get("timelineItems") or {}
+    sent = items.get("nodes") or []
+    out = []
+    for item in sent:
+        kind = _EVENT.get((item or {}).get("__typename") or "")
+        if kind is not None:
+            who = _named(item.get("requestedReviewer"), org) if kind == "asked" else ""
+            out.append(Event(kind, when(item.get("createdAt")), _login(item.get("actor")), who))
+    count = items.get("filteredCount")
+    return out, type(count) is int and count > len(sent)      # one GitHub sent as nothing was sent all the same
 
 
 def parse_pull(repo: str, node: dict) -> PullRequest:
@@ -424,6 +487,7 @@ def parse_pull(repo: str, node: dict) -> PullRequest:
     inside = (node.get("authorAssociation") or "") not in _OUTSIDE
     reviews = _reviews(node, author)
     _trails(node, reviews, seen)
+    events, cut = _events(node, repo.split("/", 1)[0])
     return PullRequest(
         repo=repo, number=int(node["number"]), title=node.get("title") or "", url=node.get("url") or "",
         author=author, draft=bool(node.get("isDraft")),
@@ -436,7 +500,8 @@ def parse_pull(repo: str, node: dict) -> PullRequest:
         asked=_asked(node, repo.split("/", 1)[0]), reviews=reviews,
         comments_open=still_open, comments_total=total,
         checks=_CHECKS.get(rollup.get("state") or "", "none"),
-        can_ask=inside, can_merge=inside)
+        can_ask=inside, can_merge=inside,
+        committed=when(commit.get("committedDate")), events=events, events_cut=cut)
 
 
 def stack(pulls: list[PullRequest], default_branch: str,

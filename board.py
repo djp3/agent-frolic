@@ -47,6 +47,13 @@ Top to bottom:
     request: owner and waits on first, then GitHub's facts, the name that puts an agent
     on it, and its address. The viewer's own agents that are on no pull request and are
     at their prompt come before the pull requests that need effort.
+  • THE TIP. Leave the pointer on a pull request for two seconds (HOVER_S), on any of its
+    lines in the list or on its line where it needs effort, and its history shows beside
+    it: what happened and when, each line under the mark that stands for it on the pull
+    request's row, and last how it stands now (picture.history). It waits those seconds
+    so that a pointer on its way across the board brings nothing up. It stays while the
+    pointer is on that pull request, and goes when the pointer leaves it. A key, a press
+    or a turn of the wheel puts it away until the pointer moves again.
   • THE TICKER. The last thing that happened: a webhook delivery, or what changed when
     GitHub was read again. A row that changed washes pale for a moment. A word about what
     the user just did (o is opening a page) takes its line for a few seconds, then gives
@@ -76,6 +83,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone, tzinfo
 from typing import NamedTuple, Sequence
 
 from rich.cells import cell_len
@@ -89,8 +97,8 @@ from textual.widgets import Static
 
 from canvas import Canvas, Lit, Segments, cut, lit, plain, seg_len, wash, write
 from picture import (AGE_BAR, AGE_FIGURE, CHECK_MARK, CHECK_SAID, QUIET, SPIN, Agent, Effort, Focus, Key,
-                     Person, Picture, Row, agent_in_focus, agent_name, agent_state, asking, at_work, cells, counts,
-                     focuses, human_cell, humans, in_focus, inks, key_of, labels,
+                     Moment, Person, Picture, Row, agent_in_focus, agent_name, agent_state, asking, at_work, cells,
+                     clock, counts, focuses, history, human_cell, humans, in_focus, inks, key_of, labels,
                      age_reach, age_said, line_agents, look, mark, mark_of, move_words, needs_effort, on_none,
                      progress, quiet, review_cell, reviewers, reviewing, said_of, silence, tree)
 from pulls import PullRequest, span
@@ -111,6 +119,11 @@ DIM = "#5c5b56"                  # pull requests out of focus
 STRIP = 5                        # the most rows the strip of cards takes: a name, four agents
 PER_COL = 4                      # agents beneath a human before a card takes another column
 BAND = 11                        # rows of the bottom band: the list and the drawer
+HOVER_S = 2.0                    # seconds the pointer rests on a pull request before its history shows
+TIP_ROWS = 12                    # the most lines of history a tip holds: a longer one leaves out its middle
+TIP_WIDE = 100                   # the most cells a tip's lines take
+TIP_FRAME = 4                    # the cells a tip takes beside its lines: its border and a blank, each side
+ZONE: tzinfo | None = None       # the time zone a history's times are told in: None is this Mac's own
 X_OWNER, X_STATE, X_WAITS, X_RULE, X_TREE = 1, 18, 33, 51, 53
 # The hints at the foot of the screen, each a key and a word or two for what it does. They
 # are drawn as agent-farm's footer is: the key lit, its words beside it (`hint_text`).
@@ -456,6 +469,77 @@ def lay_cards(people: list[Person], room: int, keep: str = "") -> tuple[list[Car
     return cards, bool(bare) and names is None
 
 
+# ---- the tip: a pull request's history, beside it --------------------------------------
+
+def history_card(ref: str, title: str, moments: list[Moment], room: int, rows: int, now: datetime,
+                 zone: tzinfo | None = None) -> Canvas:
+    """A pull request's history as its tip holds it (picture.history): the pull request,
+    the headings, then a line for each thing that happened: when, by the clock of `zone`
+    (this Mac's, when none is named) as it stood then; what, under the mark that stands
+    for it on the pull request's row; and what came of it. The last line is how it stands
+    now, and `now` is when that is.
+
+    In `room` cells: what happened and what came of it are cut to fit, the wider first.
+    In `rows` lines of history, and no fewer than three: a longer one keeps how it began
+    and its latest lines, and a line between them says how many are left out."""
+    shown: list[Moment | None] = list(moments)
+    rows = max(3, rows)
+    if len(moments) > rows:
+        shown = [moments[0], None, *moments[2 - rows:]]
+    times = ["" if m is None else "now" if m.now else clock(m.at, now, zone) if m.at is not None else "" for m in shown]
+    whats = [f"… {len(moments) - len(shown) + 1} more" if m is None else f"{m.mark[0]} {m.said}" for m in shown]
+    cames = ["" if m is None else m.status for m in shown]
+    w_time = max(len("time"), *(len(when) for when in times))
+    w_what = max(len("event"), *(cell_len(what) for what in whats))
+    w_came = max(cell_len(came) for came in cames)
+    w_came = max(len("status"), w_came) if w_came else 0         # nothing came of any of it: no such column
+
+    def across() -> int:
+        return w_time + 2 + w_what + (2 + w_came if w_came else 0)
+
+    while across() > room and (w_what > 20 or w_came > 10):      # the wider gives way, a cell at a time
+        if w_came > 10 and (w_came >= w_what or w_what <= 20):
+            w_came -= 1
+        else:
+            w_what -= 1
+    head: Segments = [(ref, f"bold {INK}"), (" " + title, INK2)]
+    canvas = Canvas(max(1, min(room, max(across(), min(seg_len(head), 60)))), 2 + len(shown))
+    write(canvas, 0, 0, head, canvas.width)
+    x_what = w_time + 2
+    x_came = x_what + w_what + 2
+    canvas.put(0, 1, "time", MUTED)
+    canvas.put(x_what, 1, "event", MUTED)
+    if w_came:
+        canvas.put(x_came, 1, "status", MUTED)
+    for y, (m, when, what, came) in enumerate(zip(shown, times, whats, cames), start=2):
+        if m is None:
+            canvas.put(x_what, y, what, MUTED)
+            continue
+        canvas.put(w_time - len(when), y, when, INK if m.now else MUTED)     # by their right ends: the minutes line up
+        write(canvas, x_what, y, [(m.mark[0] + " ", m.mark[1]), (m.said, f"bold {INK}" if m.now else INK2)], w_what)
+        write(canvas, x_came, y, [(came, INK if m.now else INK2)], w_came)
+    return canvas
+
+
+def tip_place(screen: tuple[int, int], box: tuple[int, int], rows: tuple[int, int], x: int) -> tuple[int, int]:
+    """Where a tip of `box` (cells wide, rows tall) goes on a `screen` of that many: its
+    left cell and its top row. It is about the screen rows `rows` (first, last), and
+    leaves them in sight: it goes under them where there is room, else over them, and
+    only on a screen with room for neither does it cover them, at the screen's foot. It
+    starts at the pointer's column `x`, or as far left of it as it must to fit."""
+    (wide, tall), (w, h), (first, last) = screen, box, rows
+    left = max(0, min(x, wide - w))
+    if last + 1 + h <= tall:
+        return left, last + 1
+    return left, first - h if first - h >= 0 else max(0, tall - h)
+
+
+def the_time() -> datetime:
+    """Now. What day and hour that is here is for the clock to say, as it is of every
+    other time in a history (picture.clock)."""
+    return datetime.now(timezone.utc)
+
+
 @dataclass
 class Line:
     """One line of the list: a rule (repo, base, commit), a note, or one line of a pull request."""
@@ -568,6 +652,9 @@ class Board(Screen):
     #boardhints {{ height: 1; padding: 0 2; background: {RAISED}; text-wrap: nowrap; text-overflow: ellipsis; }}
     #menu {{ layer: overlay; display: none; width: 64; height: auto; margin: 2 0 0 6;
              padding: 1 2; background: {RAISED}; border: round {DIVIDER}; }}
+    /* Placed by its offset from the screen's corner (draw_tip), whatever else is on its layer. */
+    #tip {{ layer: overlay; display: none; position: absolute; width: auto; height: auto;
+            padding: 0 1; background: {RAISED}; border: round {DIVIDER}; text-wrap: nowrap; }}
     """
     BINDINGS = [
         Binding("up", "move(-1)", show=False), Binding("down", "move(1)", show=False),
@@ -617,6 +704,15 @@ class Board(Screen):
                                                   # out: the focus key steps through no others
         self.effort_seen: set[Key] | None = None  # what needed effort at the last look
         self.entered: dict[Key, float] = {}       # what just joined the needs-effort list
+        self.map_rows: list[Key | None] = []      # the pull request on each row of the list's box, as last
+                                                  # drawn, top to bottom (None on a rule, a note, an agent)
+        self.pointer: tuple[int, int] | None = None   # the screen cell the pointer was last reported at
+        self.rest: float | None = None            # when it came to rest there; None when it asks for no tip:
+                                                  # it has not moved since one was put away (put_away)
+        self.rest_on: Key | None = None           # the pull request it came to rest on
+        self.tipped: Key | None = None            # the pull request whose history is up
+        self.tip_x = 0                            # the pointer's column when it went up: it stays there
+        self.tip_box: tuple | None = None         # where the tip stands and its size, as last set
 
     def compose(self):
         yield Static(id="tabs")
@@ -633,6 +729,7 @@ class Board(Screen):
         yield Static(id="events")
         yield Static(hint_line(9999), id="boardhints")             # drawn to the width (draw)
         yield Static(id="menu")
+        yield Static(id="tip")
 
     def on_mount(self) -> None:
         self.fit()
@@ -648,6 +745,7 @@ class Board(Screen):
         self.call_after_refresh(self.draw)
 
     def on_screen_resume(self) -> None:
+        self.rest = None                          # where the pointer went meanwhile was not heard here
         self.draw()
         self.call_after_refresh(self.draw)
 
@@ -774,6 +872,8 @@ class Board(Screen):
             self.query_one("#effort", Static).update(self.effort())
             self.query_one("#drawer", Static).update(self.drawer())
             self.query_one("#events", Static).update(self.ticker())
+            self.draw_tip()                                        # after the list and what needs effort: it
+                                                                   # reads what they drew on each row
             hints = self.query_one("#boardhints", Static)
             fitted = hint_line(hints.size.width or self.size.width - 4)
             if fitted.plain != self.hints_shown:                   # only when the width calls for it
@@ -946,6 +1046,7 @@ class Board(Screen):
         canvas = Canvas(width, height)
         cols = columns(width)
         self.page = height
+        self.map_rows = [None] * height
         empty = self.empty_words()
         if empty:
             self.where, self.unseen = (0, 0, 0), ([], [])
@@ -1000,6 +1101,7 @@ class Board(Screen):
                 self.draw_rule(canvas, y, row, width)
                 continue
             self.draw_pull(canvas, y, line, cols, width)
+            self.map_rows[y] = key_of(pull)
             chosen = key_of(pull) == self.sel
             if not chosen and not in_focus(self.pic, pull, self.focus):
                 self.dim(canvas, y, width, cols)
@@ -1085,14 +1187,127 @@ class Board(Screen):
         return self.query_one("#maprow").region.contains(event.screen_x, event.screen_y)
 
     def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        self.put_away()
         if self.over_list(event):
             self.scroll(max(1, round(self.app.scroll_sensitivity_y)))
             event.stop()
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        self.put_away()
         if self.over_list(event):
             self.scroll(-max(1, round(self.app.scroll_sensitivity_y)))
             event.stop()
+
+    # ---- the tip: the history of the pull request the pointer rests on --------------------
+    def under(self, x: int, y: int) -> Key | None:
+        """The pull request drawn at a cell of the screen: on any of its lines in the list,
+        or on its line where it needs effort, as a click finds it (on_click). None anywhere
+        else, and in the screen's outermost cells whatever is drawn there: a pointer that
+        leaves the window is last heard of at the window's edge (the app's window says so
+        as it goes: AppDelegate.swift), and one that has left rests on nothing."""
+        if not (0 < x < self.size.width - 1 and 0 < y < self.size.height - 1):
+            return None
+        box = self.query_one("#map").region
+        if box.contains(x, y):
+            return self.map_rows[y - box.y] if y - box.y < len(self.map_rows) else None
+        pane = self.query_one("#effort").content_region
+        at = y - pane.y - 1                                    # its first line is the heading
+        return self.effort_rows[at] if pane.contains(x, y) and 0 <= at < len(self.effort_rows) else None
+
+    def rows_of(self, y: int) -> tuple[int, int]:
+        """The first and last screen rows of the pull request drawn at screen row `y`: all
+        of its lines in the list, or its one line where it needs effort."""
+        box = self.query_one("#map").region
+        at = y - box.y
+        if not 0 <= at < len(self.map_rows):
+            return y, y
+        first = last = at
+        while first > 0 and self.map_rows[first - 1] == self.map_rows[at]:
+            first -= 1
+        while last + 1 < len(self.map_rows) and self.map_rows[last + 1] == self.map_rows[at]:
+            last += 1
+        return box.y + first, box.y + last
+
+    def resting_on(self) -> PullRequest | None:
+        """The pull request whose history is to show now: the one the pointer came to rest
+        on, once it has rested there HOVER_S, and for as long as it stays on it.
+
+        None, and none until the pointer moves again, when the pull request under the
+        pointer is not the one it came to rest on (the list moved under a pointer that did
+        not: nobody pointed at what is there now), while the menu is open, and while the
+        window is not the one in front."""
+        if self.pointer is None or self.rest is None:
+            return None
+        key = self.under(*self.pointer)
+        if key is None or key != self.rest_on or self.menu_open or not self.app.app_focus:
+            self.rest = None
+            return None
+        if key != self.tipped and time.monotonic() - self.rest < HOVER_S:
+            return None
+        return self.pic.find(key)
+
+    def draw_tip(self) -> None:
+        """The tip: up, with the history of the pull request the pointer rests on, or down.
+        It stands where it went up, at the pointer's column then, and is drawn again with
+        the board, so it says what the board says."""
+        try:
+            tip = self.query_one("#tip", Static)
+            pull = self.resting_on()
+            rows = self.rows_of(self.pointer[1]) if pull is not None else (0, 0)
+        except NoMatches:                         # a last tick while the app is quitting
+            return
+        if pull is None:
+            if self.tipped is not None:
+                self.tipped = self.tip_box = None
+                tip.styles.display = "none"
+            return
+        key = key_of(pull)
+        if self.tipped != key:
+            self.tip_x = self.pointer[0]
+        size = self.size
+        card = history_card(self.ref(pull), pull.title, history(self.pic, pull),
+                            min(TIP_WIDE, size.width - TIP_FRAME), min(TIP_ROWS, size.height - 6), the_time(), ZONE)
+        box = (card.width + TIP_FRAME, card.height + 2)
+        place = tip_place((size.width, size.height), box, rows, self.tip_x)
+        tip.update(card.text())
+        if (place, box) != self.tip_box:
+            self.tip_box = (place, box)
+            tip.styles.width, tip.styles.height = box
+            tip.styles.offset = place
+        if self.tipped != key:
+            self.tipped = key
+            tip.styles.display = "block"
+
+    def put_away(self) -> None:
+        """Take the tip down, and bring none up until the pointer moves again. A key, a
+        press or a turn of the wheel is the user at work on the board, not waiting to be
+        told about what is under the pointer."""
+        self.rest = None
+        if self.tipped is not None:
+            self.draw_tip()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        """The pointer is somewhere else: it rests there from now. On the pull request
+        whose history is up, the history stays as it is; off it, the history goes at once."""
+        at = (event.screen_x, event.screen_y)
+        if at == self.pointer:                    # said again, not moved: no rest starts over
+            return
+        self.pointer = at
+        try:
+            key = self.under(*at)
+        except NoMatches:                         # a last move while the app is quitting
+            return
+        if key is not None and key == self.tipped:
+            return
+        self.rest, self.rest_on = time.monotonic(), key
+        if self.tipped is not None:
+            self.draw_tip()
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        self.put_away()
+
+    def on_key(self, event: events.Key) -> None:
+        self.put_away()
 
     def draw_rule(self, canvas: Canvas, y: int, row: Row, width: int) -> None:
         """A rule across both columns, carrying its name: double at a repo, heavy at a base,
