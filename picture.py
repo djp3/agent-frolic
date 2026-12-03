@@ -53,7 +53,8 @@ request. Nothing here touches the screen or the network, so all of it is tested 
   • COLUMN 1, `cells()`: owner | state | waits on, as many lines as a pull request needs.
     The owner is the author. When the author must act the state says "to act" and waits on
     is empty; when reviewers must act each is a line under waits on; a queued pull request
-    shows "#12 →" and then whoever that one waits on; with checks running nobody must act.
+    shows "#12 →" and then whoever that one waits on; with checks running and no reviewer
+    asked, nobody must act.
   • YELLOW (theme.WAITING) marks one thing: a move that is the viewer's, their own or
     through a team or an organization they act for.
   • WHAT NEEDS EFFORT, `needs_effort()`: every pull request that waits on a human, most
