@@ -10,9 +10,9 @@ This is the rule, checked top to bottom; the first line that fits decides:
     it is a draft                              the author       finish the draft
     it has a merge conflict                    the author       resolve the conflict
     its checks are failing                     the author       fix the checks
-    its checks are still running               nobody           checks running
     reviewers were asked and have not answered those reviewers  review (re-review if each
                                                                 of them reviewed before)
+    its checks are still running               nobody           checks running
     changes were requested, or comments are    the author       resolve N comments
       still to resolve
     it is approved, or nothing is left to do   the author       merge; if it is stacked, it
@@ -21,6 +21,10 @@ This is the rule, checked top to bottom; the first line that fits decides:
 
 Checks that fail only because GitHub did not run them for lack of payment (`checks` is
 "unpaid", see pulls.py) are nobody's to fix in the code: they count as passing here.
+
+Reviewers who were asked come before checks that still run: a review does not wait for
+the checks, and a reviewer that is a program (Copilot) is at it from the moment it is
+asked. So "checks running" is said only while nobody has been asked for anything.
 
 "Nothing is left to do" means: the branch asks for no review, somebody has looked, nobody
 asked for changes, and no comment is open. When the branch does ask for a review and it
@@ -92,12 +96,12 @@ def standing(pull: PullRequest) -> Standing:
         return Standing(pull, author, "resolve the conflict", "author")
     if pull.checks == "fail":
         return Standing(pull, author, "fix the checks", "author")
-    if pull.checks == "running":
-        return Standing(pull, [], "checks running", "nobody")
-    if pull.asked:
+    if pull.asked:                                   # tried before the checks that still run (see above)
         reviewed = {review.who for review in pull.reviews}
         again = all(who in reviewed for who in pull.asked)
         return Standing(pull, list(pull.asked), "re-review" if again else "review", "reviewers")
+    if pull.checks == "running":
+        return Standing(pull, [], "checks running", "nobody")
     if pull.decision == "changes" or pull.comments_open:
         n = pull.comments_open
         what = f"resolve {n} comment{'' if n == 1 else 's'}" if n else "address the requested changes"

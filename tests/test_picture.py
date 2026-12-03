@@ -855,19 +855,42 @@ def test_a_person_asked_is_not_at_work_and_copilot_is_not_once_it_has_answered()
 
 
 def test_copilot_reviews_whoever_the_pull_request_waits_on():
-    """It was asked, so it is at it, though the next move is the checks' or the author's."""
-    running = {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}
-    pic = picture(nodes=[node(40, "a", author={"login": "djp3"}, reviewRequests=BOT_ASKED, commits=running),
+    """It was asked, so it is at it, though the next move is the author's."""
+    failing = {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}
+    pic = picture(nodes=[node(40, "a", author={"login": "djp3"}, reviewRequests=BOT_ASKED, commits=failing),
                          node(41, "b", author={"login": "djp3"}, reviewRequests=BOT_ASKED, isDraft=True),
                          node(42, "c", author={"login": "mira"}, reviewRequests={"nodes": (
                              ASK("djp3")["nodes"] + BOT_ASKED["nodes"])})])
     for number in (40, 41):
         here = pull(pic, number)
         assert plain(review_cell(pic, here, True, 40, SPIN[4])) == f"{SPIN[4]} copilot  "
-        assert "copilot" not in "".join(text(cells(pic, here, SPIN[4])))             # it does not wait on it
+        assert text(cells(pic, here, SPIN[4])) == ["● you | to act | "]              # it waits on its author
     both = pull(pic, 42)                                                             # a person and Copilot
     assert plain(review_cell(pic, both, True, 40, SPIN[4])) == f"◔ you  {SPIN[4]} copilot  "
     assert text(cells(pic, both, SPIN[4])) == ["  mira | waiting | ● you", f" |  | {SPIN[4]} copilot"]
+
+
+def test_a_review_that_was_asked_for_is_waited_on_while_the_checks_run():
+    """Copilot commented, the author resolved it all, pushed, and asked it again while the
+    new commit's checks ran. The review column had Copilot at work and nothing waited on
+    it: the row said "checks running" until they ended. Whoever was asked is waited on."""
+    running = {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}
+    said = {"nodes": [review(BOT, "COMMENTED", "2026-11-11T10:00:00Z")]}
+    pic = picture(nodes=[
+        node(40, "a", author={"login": "djp3"}, reviewRequests=BOT_ASKED, latestReviews=said, commits=running),
+        node(41, "b", author={"login": "djp3"}, reviewRequests=ASK("bob"), commits=running),
+        node(42, "c", author={"login": "djp3"}, latestReviews=said, commits=running)])
+    again, person, nobody = (pull(pic, number) for number in (40, 41, 42))
+    assert plain(review_cell(pic, again, True, 40, SPIN[4])) == f"◆{SPIN[4]} copilot  "
+    assert text(cells(pic, again, SPIN[4])) == [f"  you | waiting | {SPIN[4]} copilot"]
+    assert waits_words(pic, again) == "waits on copilot to re-review"
+    assert text(cells(pic, person)) == ["  you | waiting |   bob"]                   # a person as well
+    assert waits_words(pic, person) == "waits on bob to review"
+    cards = {person.name: person for person in humans(pic)}                          # and each has it on
+    assert [[p.number for p in cards[name].to_act] for name in ("copilot", "bob")] == [[40], [41]]   # their card
+    assert again.checks == person.checks == "running"                                # the checks' own mark
+    assert text(cells(pic, nobody)) == ["  you | checks running | "]                 # still says so. With nobody
+    assert waits_words(pic, nobody) == "checks running"                              # asked they are all there is
 
 
 def test_copilots_card_says_it_is_at_work_and_a_persons_does_not():

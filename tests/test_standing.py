@@ -28,8 +28,10 @@ def stands(**facts):
     (dict(isDraft=True), (["alice"], "finish the draft", "author")),
     (dict(mergeable="CONFLICTING"), (["alice"], "resolve the conflict", "author")),
     (dict(commits=FAILING), (["alice"], "fix the checks", "author")),
-    (dict(commits=RUNNING), ([], "checks running", "nobody")),
     (dict(reviewRequests=ASKED_BOB), (["bob"], "review", "reviewers")),
+    (dict(reviewRequests=ASKED_BOB, commits=RUNNING), (["bob"], "review", "reviewers")),   # a review does not
+    (dict(commits=RUNNING), ([], "checks running", "nobody")),                             # wait for the checks
+    (dict(commits=RUNNING, latestReviews=BOB_COMMENTED, reviewThreads=ONE_OPEN), ([], "checks running", "nobody")),
     (dict(reviewRequests=ASKED_TEAM), (["team/o/backend"], "review", "reviewers")),
     (dict(reviewRequests={"nodes": [{"requestedReviewer": None}]}),          # asked of someone GitHub does not
      (["a hidden reviewer"], "review", "reviewers")),                        # name: not "request review"
@@ -75,11 +77,13 @@ def test_the_lines_are_tried_in_order():
     assert stands(**everything)[1] == "resolve the conflict"
     del everything["mergeable"]
     assert stands(**everything)[1] == "fix the checks"
+    for checks in (RUNNING, PASSING):                                   # a reviewer who was asked comes
+        everything["commits"] = checks                                  # before the checks that still run
+        assert stands(**everything) == (["bob"], "review", "reviewers")
+    del everything["reviewRequests"]
     everything["commits"] = RUNNING
-    assert stands(**everything)[1] == "checks running"
-    everything["commits"] = PASSING
-    assert stands(**everything) == (["bob"], "review", "reviewers")     # a reviewer who was asked comes
-    del everything["reviewRequests"]                                    # before the comments to resolve
+    assert stands(**everything)[1] == "checks running"                  # and those before the comments
+    everything["commits"] = PASSING                                     # to resolve
     assert stands(**everything)[1] == "resolve 2 comments"
 
 

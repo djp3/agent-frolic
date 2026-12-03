@@ -301,8 +301,8 @@ The rule, checked top to bottom. The first line that fits decides.
 | it is a draft | the author | finish the draft |
 | it has a merge conflict | the author | resolve the conflict |
 | its checks are failing | the author | fix the checks |
-| its checks are still running | nobody | |
 | reviewers were asked and have not answered | those reviewers | review, or re-review |
+| its checks are still running | nobody | |
 | changes were requested, or comments are left to resolve | the author | resolve them |
 | it is approved, or nothing is left to do | the author | merge (after the one it is stacked on) |
 | nobody was asked and nobody has reviewed | the author | request a review |
