@@ -6,6 +6,7 @@
 # agent-frolic-core inside its SwiftTerm view. Nothing is signed here: build_app.sh
 # signs the whole bundle inside-out afterwards (scripts/sign_app.sh).
 import os
+import sys
 from PyInstaller.utils.hooks import collect_all
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -18,8 +19,11 @@ for pkg in ("textual", "rich", "ngrok"):
     datas += d
     binaries += b
     hiddenimports += h
-# keychain.py names the Keychain backend itself, inside a function.
-hiddenimports += ["keyring.backends.macOS", "keyring.backends.macOS.api"]
+# keychain.py names the platform backend itself, inside a function.
+if sys.platform == "darwin":
+    hiddenimports += ["keyring.backends.macOS", "keyring.backends.macOS.api"]
+elif sys.platform == "linux":
+    hiddenimports += ["keyring.backends.SecretService", "secretstorage", "jeepney"]
 
 a = Analysis(
     [os.path.join(ROOT, "main.py")],

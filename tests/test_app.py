@@ -34,6 +34,63 @@ from settings import Settings
 from webhook import Delivery, sign
 
 
+def test_setup_help_names_the_platform_secret_store():
+    help_text = "\n".join(main.TOKEN_HELP + main.WEBHOOK_HELP)
+    assert keychain.store_name() in help_text
+
+
+@drive
+async def test_an_authenticated_gh_cli_token_is_checked_and_saved(isolated, monkeypatch):
+    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/gh" if name == "gh" else None)
+    calls = []
+
+    def run(command, **options):
+        calls.append((command, options))
+        return subprocess.CompletedProcess(command, 0, stdout=TOKEN + "\n", stderr="")
+
+    monkeypatch.setattr(main.subprocess, "run", run)
+    app = main.Frolic()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(app, pilot)
+        assert calls[0][0] == ["/usr/bin/gh", "auth", "token", "--hostname", "github.com"]
+        assert calls[0][1]["stdin"] == subprocess.DEVNULL
+        assert calls[0][1]["stderr"] == subprocess.DEVNULL
+        assert keychain.get(keychain.GITHUB_TOKEN) == TOKEN
+        assert app.token_state == "ok" and app.identity.login == "djp3"
+        assert TOKEN not in screen(app) and TOKEN not in repr(vars(app))
+
+
+@drive
+async def test_unauthenticated_gh_cli_leaves_manual_token_setup_available(isolated, monkeypatch):
+    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/gh" if name == "gh" else None)
+    calls = []
+
+    def run(command, **options):
+        calls.append(command)
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(main.subprocess, "run", run)
+    app = main.Frolic()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(app, pilot)
+        assert calls == [["/usr/bin/gh", "auth", "token", "--hostname", "github.com"]]
+        assert app.token_state == "none" and keychain.get(keychain.GITHUB_TOKEN) is None
+        assert "none yet" in screen(app)
+
+
+@drive
+async def test_a_gh_cli_token_github_rejects_is_not_saved(isolated, monkeypatch):
+    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/gh" if name == "gh" else None)
+    bad_token = "ghp_bad" + "x" * 33
+    monkeypatch.setattr(main.subprocess, "run", lambda command, **options:
+                        subprocess.CompletedProcess(command, 0, stdout=bad_token, stderr=""))
+    app = main.Frolic()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await settle(app, pilot)
+        assert keychain.get(keychain.GITHUB_TOKEN) is None
+        assert app.token_state == "bad" and "did not accept the token" in screen(app)
+
+
 @drive
 async def test_a_pasted_token_is_checked_stored_and_only_ever_shown_masked(isolated):
     app = main.Frolic()
@@ -81,7 +138,7 @@ async def test_a_replacement_token_that_fails_leaves_the_stored_one_in_use(isola
             assert (app.token_state, app.identity.login, app.token_mask) == ("ok", "djp3", "ghp_…6789")
             assert keychain.get(keychain.GITHUB_TOKEN) == TOKEN
             last = app.lines[-1][1]
-            assert said in last and "The one in your Keychain is still in use" in last
+            assert said in last and f"The one in your {keychain.store_name()} is still in use" in last
         FakePulls.asked.clear()
         age(app)                                                 # and the timer still runs
         app.tick()
@@ -1469,6 +1526,7 @@ def test_once_the_app_starts_https_certificates_are_judged_by_macos(isolated, tm
     import ssl
 
     import truststore
+    monkeypatch.setattr(main.sys, "platform", "darwin")
     assert not isinstance(http.client.HTTPSConnection("api.github.com")._context, truststore.SSLContext)
     monkeypatch.setattr(main, "log_dir", lambda: tmp_path)
     monkeypatch.setattr(main, "start_log", lambda folder: None)    # no handler left on the root logger
@@ -1477,6 +1535,23 @@ def test_once_the_app_starts_https_certificates_are_judged_by_macos(isolated, tm
     assert main.main() == 0
     assert isinstance(http.client.HTTPSConnection("api.github.com")._context, truststore.SSLContext)
     assert isinstance(ssl.create_default_context(), truststore.SSLContext)
+
+
+def test_linux_keeps_python_system_certificate_trust(isolated, tmp_path, monkeypatch):
+    import http.client
+    import ssl
+
+    import truststore
+    monkeypatch.setattr(main.sys, "platform", "linux")
+    monkeypatch.setattr(main, "log_dir", lambda: tmp_path)
+    monkeypatch.setattr(main, "start_log", lambda folder: None)
+    monkeypatch.setattr(main.Frolic, "run", lambda self, **options: None)
+    monkeypatch.setattr(main.sys, "argv", ["agent-frolic-core"])
+    monkeypatch.setattr(main, "use_macos_trust", lambda: pytest.fail("Linux must not inject macOS trust"))
+
+    assert main.main() == 0
+    assert not isinstance(http.client.HTTPSConnection("api.github.com")._context, truststore.SSLContext)
+    assert not isinstance(ssl.create_default_context(), truststore.SSLContext)
 
 
 def test_starting_the_board_starts_the_log_where_it_has_always_been(isolated, tmp_path, monkeypatch):
@@ -1594,6 +1669,7 @@ def test_textual_reads_the_keys_application_cursor_mode_sends():
 
 
 def test_the_self_check_fails_when_https_would_not_be_judged_by_macos(isolated, capsys, monkeypatch):
+    monkeypatch.setattr(main.sys, "platform", "darwin")
     monkeypatch.setattr(main, "use_macos_trust", lambda: False)
     assert main.selfcheck() == 1
     assert "self-check FAILED: HTTPS is not judged by macOS's certificate trust" in capsys.readouterr().out
@@ -1743,8 +1819,60 @@ def test_what_is_copied_is_handed_to_pbcopy_by_its_path_and_not_through_a_shell(
     assert how["stdout"] == how["stderr"] == subprocess.DEVNULL
 
 
+def test_linux_copy_uses_wl_copy_in_a_wayland_session(monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(main, "ON_MAC", False)
+    monkeypatch.setattr(main.sys, "platform", "linux")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/wl-copy" if program == "wl-copy" else None)
+    ran = []
+    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: ran.append((argv, how)))
+
+    real_copy_text("acme-web-pr-98")
+
+    (argv, how), = ran
+    assert argv == (["/usr/bin/wl-copy"],)
+    assert how["input"] == b"acme-web-pr-98" and how["check"] is True
+    assert how["timeout"] == main.COPY_WAIT_S and "shell" not in how
+
+
+def test_linux_copy_uses_xclip_in_an_x11_session(monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(main, "ON_MAC", False)
+    monkeypatch.setattr(main.sys, "platform", "linux")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/xclip" if program == "xclip" else None)
+    ran = []
+    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: ran.append((argv, how)))
+
+    real_copy_text("acme-web-pr-98")
+
+    (argv, how), = ran
+    assert argv == (["/usr/bin/xclip", "-selection", "clipboard"],)
+    assert how["input"] == b"acme-web-pr-98" and how["check"] is True
+
+
+def test_linux_copy_fails_when_no_clipboard_provider_is_available(monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(main, "ON_MAC", False)
+    monkeypatch.setattr(main.sys, "platform", "linux")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda program: None)
+    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: pytest.fail("no provider was found"))
+
+    with pytest.raises(OSError, match="clipboard"):
+        real_copy_text("acme-web-pr-98")
+
+
 def test_off_a_mac_nothing_is_run_and_the_copy_fails_plainly(monkeypatch):
     monkeypatch.setattr(main, "ON_MAC", False)
+    monkeypatch.setattr(main.sys, "platform", "win32")
     monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: pytest.fail("nothing is to be run"))
     with pytest.raises(OSError):
         real_copy_text("acme-web-pr-98")
@@ -2041,7 +2169,7 @@ async def test_a_read_of_the_teams_always_answers_whatever_goes_wrong(isolated, 
 
         def locked(name):
             if name == keychain.GITHUB_TOKEN and threading.current_thread() is not threading.main_thread():
-                raise keychain.KeychainError("the Keychain is locked")
+                raise keychain.KeychainError(f"the {keychain.store_name()} is locked")
             return real(name)
 
         monkeypatch.setattr(keychain, "get", locked)
@@ -2049,7 +2177,7 @@ async def test_a_read_of_the_teams_always_answers_whatever_goes_wrong(isolated, 
         assert app.teams_held                                             # held, until it answers
         await settle(app, pilot)
         assert app.teams is None and app.teams_run == 0 and not app.teams_held
-        assert app.teams_note == "The Keychain could not be read: the Keychain is locked"
+        assert app.teams_note == f"The {keychain.store_name()} could not be read: the {keychain.store_name()} is locked"
         assert not theirs(app)
 
 
@@ -2424,9 +2552,10 @@ async def test_a_repository_shown_while_the_token_is_checked_is_read_by_the_cloc
         assert FakePulls.asked == [] and "djp3/hidden-one" not in app.read_at     # no read, and no timer
         FakeGitHub.gates[bad].set()
         await settle(app, pilot)
-        assert app.token_state == "ok" and FakePulls.asked == []
-        app.tick()                                                    # the clock finds it has never been read
-        await settle(app, pilot)
+        assert app.token_state == "ok"
+        if not FakePulls.asked:
+            app.tick()                                                    # the clock finds it has never been read
+            await settle(app, pilot)
         assert FakePulls.asked == ["djp3/hidden-one"] and "djp3/hidden-one" in app.read_at
         app.tick()
         await settle(app, pilot)

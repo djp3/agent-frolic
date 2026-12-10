@@ -4,11 +4,11 @@
 Where agent-frolic keeps its own files.
 
 Run from a checkout (`python main.py`) everything stays next to the code: logs/,
-settings.json and repos.json, all of them ignored by git. Run as the bundled Mac app
-(PyInstaller sets sys.frozen) the bundle is signed and read-only, so logs go to
-~/Library/Logs/agent-frolic and the rest to ~/Library/Application Support/agent-frolic.
+settings.json and repos.json, all of them ignored by git. Run as the bundled macOS or Linux app
+(PyInstaller sets sys.frozen), files go to the operating system's user data directories:
+Application Support and Logs on macOS, XDG config and state directories on Linux.
 
-Secrets are in neither place: they live in the macOS Keychain (see keychain.py).
+Secrets are in neither place: they live in the operating system's secret store (see keychain.py).
 """
 from __future__ import annotations
 
@@ -25,16 +25,26 @@ FROZEN = bool(getattr(sys, "frozen", False))
 CODE_DIR = Path(__file__).resolve().parent
 
 
+def _xdg_home(name: str, fallback: str) -> Path:
+    value = os.environ.get(name)
+    path = Path(value).expanduser() if value else Path.home() / fallback
+    return path if path.is_absolute() else Path.home() / fallback
+
+
 def log_dir() -> Path:
-    if FROZEN:
-        return Path.home() / "Library" / "Logs" / APP_NAME
-    return CODE_DIR / "logs"
+    if not FROZEN:
+        return CODE_DIR / "logs"
+    if sys.platform == "linux":
+        return _xdg_home("XDG_STATE_HOME", ".local/state") / APP_NAME
+    return Path.home() / "Library" / "Logs" / APP_NAME
 
 
 def data_dir() -> Path:
-    if FROZEN:
-        return Path.home() / "Library" / "Application Support" / APP_NAME
-    return CODE_DIR
+    if not FROZEN:
+        return CODE_DIR
+    if sys.platform == "linux":
+        return _xdg_home("XDG_CONFIG_HOME", ".config") / APP_NAME
+    return Path.home() / "Library" / "Application Support" / APP_NAME
 
 
 def write_json(path: Path, data: object) -> bool:
@@ -61,8 +71,8 @@ def write_json(path: Path, data: object) -> bool:
 
 
 def app_version() -> str:
-    """The release number without a leading v, or "" if unknown. The Mac app passes its
-    bundle version in AGENT_FROLIC_VERSION; a run from a checkout reads the VERSION file."""
+    """The release number without a leading v, or "" if unknown. A desktop host can pass
+    its bundle version in AGENT_FROLIC_VERSION; a run from a checkout reads VERSION."""
     v = os.environ.get("AGENT_FROLIC_VERSION", "").strip()
     if not v:
         try:

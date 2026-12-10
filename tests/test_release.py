@@ -15,6 +15,8 @@ import pytest
 
 from sparkle_standins import ANOTHER_KEY, GENERATE_KEYS, PUBLIC_HALF, THE_APPS_KEY, appcast, shim
 
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS release tools are required")
+
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "9.9.9"
 

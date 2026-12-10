@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Agent Frolic
+Comment=Review pull requests with your agent team
+Exec=/usr/bin/python3 /usr/lib/agent-frolic/host.py /usr/lib/agent-frolic/agent-frolic-core/agent-frolic-core
+Icon=agent-frolic
+Terminal=false
+Categories=Development;
+StartupNotify=true

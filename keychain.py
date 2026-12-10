@@ -40,22 +40,32 @@ NAMES = (GITHUB_TOKEN, WEBHOOK_SECRET, NGROK_AUTHTOKEN)
 
 
 class KeychainError(Exception):
-    """The Keychain could not be read or written. The message never contains a secret."""
+    """The platform secret store could not be read or written. The message never contains a secret."""
+
+
+def store_name() -> str:
+    if sys.platform == "darwin":
+        return "Keychain"
+    if sys.platform == "linux":
+        return "Secret Service"
+    return "system keyring"
 
 
 _backend = None
 
 
 def backend():
-    """The store behind get / put / forget. On a Mac this is the login Keychain, chosen
-    explicitly: the library's own discovery reads package metadata that a PyInstaller build
-    does not carry."""
+    """The store behind get / put / forget. Select OS-managed secret storage explicitly
+    where the app is supported; Linux must never fall back to a plaintext keyring."""
     global _backend
     if _backend is None:
         if sys.platform == "darwin":
             from keyring.backends import macOS
             _backend = macOS.Keyring()
-        else:                                    # not a Mac: whatever the library finds (tests, mostly)
+        elif sys.platform == "linux":
+            from keyring.backends import SecretService
+            _backend = SecretService.Keyring()
+        else:
             import keyring
             _backend = keyring.get_keyring()
     return _backend
@@ -79,8 +89,8 @@ def get(name: str) -> str | None:
     try:
         return backend().get_password(SERVICE, name) or None
     except Exception as e:                       # KeyringLocked, a denied dialog, a broken Keychain
-        log.warning("Keychain read of %s failed: %s", name, type(e).__name__)
-        raise KeychainError(f"the Keychain did not give up {name}: {type(e).__name__}") from None
+        log.warning("%s read of %s failed: %s", store_name(), name, type(e).__name__)
+        raise KeychainError(f"the {store_name()} did not give up {name}: {type(e).__name__}") from None
 
 
 def put(name: str, value: str) -> None:
@@ -91,8 +101,8 @@ def put(name: str, value: str) -> None:
     try:
         backend().set_password(SERVICE, name, value)
     except Exception as e:
-        log.warning("Keychain write of %s failed: %s", name, type(e).__name__)
-        raise KeychainError(f"the Keychain did not accept {name}: {type(e).__name__}") from None
+        log.warning("%s write of %s failed: %s", store_name(), name, type(e).__name__)
+        raise KeychainError(f"the {store_name()} did not accept {name}: {type(e).__name__}") from None
 
 
 def forget(name: str) -> None:
@@ -102,8 +112,8 @@ def forget(name: str) -> None:
         if backend().get_password(SERVICE, name) is not None:
             backend().delete_password(SERVICE, name)
     except Exception as e:
-        log.warning("Keychain delete of %s failed: %s", name, type(e).__name__)
-        raise KeychainError(f"the Keychain did not delete {name}: {type(e).__name__}") from None
+        log.warning("%s delete of %s failed: %s", store_name(), name, type(e).__name__)
+        raise KeychainError(f"the {store_name()} did not delete {name}: {type(e).__name__}") from None
 
 
 def has(name: str) -> bool:

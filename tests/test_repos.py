@@ -8,6 +8,12 @@ import pytest
 from repos import RepoStore, is_name, parse
 
 
+def test_repository_path_uses_its_environment_override(tmp_path, monkeypatch):
+    path = tmp_path / "other-repos.json"
+    monkeypatch.setenv("AGENT_FROLIC_REPOS", str(path))
+    assert RepoStore().path == path
+
+
 @pytest.mark.parametrize("typed, name", [
     ("djp3/agent-frolic", "djp3/agent-frolic"),
     ("  Acme/ledger-api  ", "Acme/ledger-api"),
