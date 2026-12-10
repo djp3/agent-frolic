@@ -8,8 +8,8 @@ screens.
   • THE BOARD (board.py) is the main screen: who is on which pull request and what each
     one waits on, drawn from what this app has read.
   • THE SETUP (the SetupScreen below) is the plumbing, in four parts: the GitHub token
-    (pasted once, checked with GitHub, kept in the Keychain), the repositories (added by
-    name or address, kept in repos.json, shown or hidden), the webhooks (an ngrok
+    (from the authenticated GitHub CLI when available, or pasted, checked with GitHub, kept in
+    the system secret store), the repositories (added by name or address, kept in repos.json, shown or hidden), the webhooks (an ngrok
     tunnel to a receiver on this Mac, and a webhook on each shown repository you
     administer), and the agents (whether the agent-grange on this Mac answers, and what
     it reports). Below them is a log, or on p the pull requests as a plain list.
@@ -61,6 +61,7 @@ import asyncio
 import logging
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -123,8 +124,24 @@ def window_title(watched: int) -> str:
 
 
 OPEN_WAIT_S = 10.0             # how long `open` is waited on to say whether it could start the browser
-ON_MAC = sys.platform == "darwin"   # where `open` shows a page (elsewhere Python's webbrowser is asked,
-                                    # which nothing here promises: only the Mac is supported for now)
+GH_AUTH_WAIT_S = 5.0            # `gh auth token` must not hold setup if it is stuck
+ON_MAC = sys.platform == "darwin"   # where `open` and `pbcopy` provide desktop integration
+
+
+def gh_token() -> str | None:
+    """Return the authenticated GitHub.com token from gh, without exposing its output."""
+    executable = shutil.which("gh")
+    if executable is None:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "auth", "token", "--hostname", "github.com"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, timeout=GH_AUTH_WAIT_S, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
 
 
 class NotOnGitHub(ValueError):
@@ -169,21 +186,34 @@ RENAME = "/rename "            # before an agent's name, the command that gives 
 
 
 def copy_text(text: str) -> None:
-    """Put a line of text on the Mac's clipboard, for the user to paste elsewhere.
-
-    `pbcopy` is run by its full path and handed the text as its input: nothing goes through
-    a shell. What is copied here is a repository's name and a number, with RENAME before
-    them or not: plain ASCII, which `pbcopy` reads alike whatever the app's locale is. OSError or
-    subprocess.SubprocessError says it could not be done; off a Mac, where nothing here
-    promises a clipboard, it is OSError."""
-    if not ON_MAC:
+    """Put a line of text on the user's clipboard without passing it through a shell."""
+    if ON_MAC:
+        command = ["/usr/bin/pbcopy"]
+    elif sys.platform == "linux":
+        if os.environ.get("WAYLAND_DISPLAY"):
+            providers = ("wl-copy", "xclip")
+        elif os.environ.get("DISPLAY"):
+            providers = ("xclip", "wl-copy")
+        else:
+            providers = ("wl-copy", "xclip")
+        command = None
+        for provider in providers:
+            executable = shutil.which(provider)
+            if executable:
+                command = [executable] if provider == "wl-copy" else [executable, "-selection", "clipboard"]
+                break
+        if command is None:
+            raise OSError("no clipboard tool found; install wl-clipboard or xclip")
+    else:
         raise OSError("no clipboard is known here")
-    subprocess.run(["/usr/bin/pbcopy"], input=text.encode("ascii"), stdout=subprocess.DEVNULL,
+    subprocess.run(command, input=text.encode("ascii"), stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=COPY_WAIT_S, check=True)
 
 
 TOKEN_HELP = [
-    "It is checked with GitHub, then kept in your Mac's Keychain and nowhere else.",
+    "If gh is authenticated to github.com, its token is tried automatically at startup.",
+    f"Otherwise paste a token below; it is checked with GitHub and kept in your {keychain.store_name()}.",
+    *(["Linux needs an unlocked Secret Service provider, such as GNOME Keyring."] if sys.platform == "linux" else []),
     "",
     "A classic token needs the repo scope.",
     "A fine-grained token needs, on each repository: Pull requests (read),",
@@ -191,11 +221,11 @@ TOKEN_HELP = [
     "A fine-grained token sees the teams of one organization only.",
 ]
 WEBHOOK_HELP = [
-    "GitHub delivers changes to a public address; ngrok gives this Mac one.",
+    f"GitHub delivers changes to a public address; ngrok gives this {'Mac' if ON_MAC else 'computer'} one.",
     "Both values are on your ngrok dashboard. A free account has one domain,",
     "and it looks like your-name.ngrok-free.dev.",
     "",
-    "The authtoken is kept in your Keychain. The domain is not a secret.",
+    f"The authtoken is kept in your {keychain.store_name()}. The domain is not a secret.",
 ]
 
 
@@ -867,7 +897,7 @@ class Frolic(App):
         already in the Keychain stands: things stay as they were, and the log says why."""
         if not stored:
             return self.token_checked("bad", mask, None, note)
-        self.say(f"the new token was not taken: {note} The one in your Keychain is still in use.", INK)
+        self.say(f"the new token was not taken: {note} The one in your {keychain.store_name()} is still in use.", INK)
         state, kept_mask, me, kept_note = self.token_kept
         if state in ("ok", "unchecked"):
             self.token_state, self.token_mask, self.identity, self.token_note = state, kept_mask, me, kept_note
@@ -895,7 +925,10 @@ class Frolic(App):
         try:
             token = pasted or keychain.get(keychain.GITHUB_TOKEN)
         except keychain.KeychainError as e:
-            return answer(self.token_checked, "bad", "", None, f"The Keychain could not be read: {e}")
+            return answer(self.token_checked, "bad", "", None, f"The {keychain.store_name()} could not be read: {e}")
+        if not token and pasted is None:
+            token = gh_token()
+            pasted = token
         if not token:
             return answer(self.token_checked, "none", "", None, "")
         try:
@@ -913,7 +946,7 @@ class Frolic(App):
                 try:
                     keychain.put(keychain.GITHUB_TOKEN, token)
                 except keychain.KeychainError as e:
-                    return answer(self.paste_failed, "", f"The Keychain did not take it: {e}",
+                    return answer(self.paste_failed, "", f"The {keychain.store_name()} did not take it: {e}",
                                   keychain.has(keychain.GITHUB_TOKEN))
         answer(self.token_checked, "ok", keychain.mask(token), me, "")
 
@@ -1006,7 +1039,7 @@ class Frolic(App):
             found = github.teams()
             above = teams_above(github, found)              # as far up as GitHub will say; it does not fail
         except keychain.KeychainError as e:                 # locked, perhaps: it may open again
-            return answer(self.teams_failed, f"The Keychain could not be read: {e}", True)
+            return answer(self.teams_failed, f"The {keychain.store_name()} could not be read: {e}", True)
         except GitHubError as e:
             return answer(self.teams_failed, str(e), e.passing)
         except Exception as e:                              # a reply shaped in a way nobody expected
@@ -1083,11 +1116,11 @@ class Frolic(App):
             else:
                 self.token_state, self.token_mask, self.identity, self.token_note = "none", "", None, ""
                 self.forget_what_was_read()
-                self.say("GitHub token forgotten: removed from the Keychain")
+                self.say(f"GitHub token forgotten: removed from the {keychain.store_name()}")
             self.draw()
 
         self.push_screen(Confirm("Forget the GitHub token?",
-                                 "It is removed from your Keychain. Webhooks already on GitHub stay there."),
+                                 f"It is removed from your {keychain.store_name()}. Webhooks already on GitHub stay there."),
                          answered)
 
     def forget_what_was_read(self) -> None:
@@ -1310,7 +1343,7 @@ class Frolic(App):
                 try:
                     keychain.put(keychain.NGROK_AUTHTOKEN, values["authtoken"])
                 except keychain.KeychainError as e:
-                    self.say(f"the Keychain did not take the ngrok authtoken: {e}", INK)
+                    self.say(f"the {keychain.store_name()} did not take the ngrok authtoken: {e}", INK)
                     return self.draw()
             self.settings.ngrok_domain = clean_domain(values["domain"])
             self.settings.webhooks = True
@@ -1318,7 +1351,7 @@ class Frolic(App):
             self.start_webhooks()
 
         self.push_screen(Ask("Set up webhooks", WEBHOOK_HELP, [
-            Field("authtoken", "ngrok authtoken" + (" (leave empty to keep the one in your Keychain)" if stored else ""),
+            Field("authtoken", "ngrok authtoken" + (f" (leave empty to keep the one in your {keychain.store_name()})" if stored else ""),
                   secret=True),
             Field("domain", "ngrok domain", value=self.settings.ngrok_domain,
                   placeholder="your-name.ngrok-free.dev")], check), entered)
@@ -1356,12 +1389,12 @@ class Frolic(App):
                 authtoken = keychain.get(keychain.NGROK_AUTHTOKEN)
             except keychain.KeychainError as e:
                 self.later(self.set_authtoken_mask, "unreadable")
-                return self.later(self.webhooks_changed, run, "failed", f"The Keychain could not be read: {e}")
+                return self.later(self.webhooks_changed, run, "failed", f"The {keychain.store_name()} could not be read: {e}")
             self.later(self.set_authtoken_mask, (keychain.mask(authtoken) or "stored") if authtoken else "missing")
             try:
                 secret = keychain.webhook_secret()
             except keychain.KeychainError as e:
-                return self.later(self.webhooks_changed, run, "failed", f"The Keychain could not be read: {e}")
+                return self.later(self.webhooks_changed, run, "failed", f"The {keychain.store_name()} could not be read: {e}")
             domain = self.settings.ngrok_domain
             if not authtoken or not domain:
                 return self.later(self.webhooks_changed, run, "off", "")
@@ -1636,7 +1669,7 @@ class Frolic(App):
                     return
                 read.append(fetch_pull(github, name, number))
         except keychain.KeychainError as e:
-            trouble = f"The Keychain could not be read: {e}"
+            trouble = f"The {keychain.store_name()} could not be read: {e}"
         except GitHubError as e:
             trouble = str(e)
         except Exception as e:                               # a reply shaped in a way nobody expected
@@ -1788,7 +1821,7 @@ class Frolic(App):
 
         self.push_screen(Confirm("Turn webhooks off?",
                                  "The tunnel closes and the webhooks this app made on GitHub are deleted. "
-                                 "The ngrok authtoken stays in your Keychain."), answered)
+                                 f"The ngrok authtoken stays in your {keychain.store_name()}"), answered)
 
     # ---- the pull requests -------------------------------------------------------------
     def update_pulls(self, names: list[str], why: str) -> None:
@@ -1825,7 +1858,7 @@ class Frolic(App):
             github = GitHub(keychain.get(keychain.GITHUB_TOKEN) or "")
         except keychain.KeychainError as e:
             for name, _ in wanted:
-                self.later(self.pulls_failed, name, f"The Keychain could not be read: {e}", token_used)
+                self.later(self.pulls_failed, name, f"The {keychain.store_name()} could not be read: {e}", token_used)
             return
         for name, long_lived in wanted:
             if self.closing.is_set():
@@ -2091,12 +2124,12 @@ class Frolic(App):
             out.append("   ✗ ", style=CRIT).append(self.token_note, style=INK)
             return out.append("   t pastes another", style=MUTED)
         if self.token_state == "unchecked":
-            out.append(f"   {self.token_mask}", style=INK2).append(" in your Keychain", style=MUTED)
+            out.append(f"   {self.token_mask}", style=INK2).append(f" in your {keychain.store_name()}", style=MUTED)
             out.append(f"\n   not checked: {self.token_note}", style=INK2)
             return out.append(f"   trying again every {self.TOKEN_RETRY_S} s · u tries now", style=MUTED)
         me = self.identity
         out.append("   ✓ ", style=GOOD).append(f"signed in as {me.login}", style=INK)
-        out.append(f" · {self.token_mask}", style=INK2).append(" kept in your Keychain", style=MUTED)
+        out.append(f" · {self.token_mask}", style=INK2).append(f" kept in your {keychain.store_name()}", style=MUTED)
         if me.scopes is None:
             out.append("\n   a fine-grained token: what it may do shows when it is used", style=MUTED)
         else:
@@ -2168,7 +2201,7 @@ class Frolic(App):
             return out.append("   w sets them up: your ngrok authtoken and domain", style=MUTED)
         mask = self.authtoken_mask or "not read yet"      # drawn every second: never a Keychain read here
         out.append("\n   ngrok     ", style=MUTED)
-        out.append(f"authtoken {mask}", style=INK2).append(" in your Keychain · domain ", style=MUTED)
+        out.append(f"authtoken {mask}", style=INK2).append(f" in your {keychain.store_name()} · domain ", style=MUTED)
         out.append(self.settings.ngrok_domain, style=INK2)
         out.append("\n   tunnel    ", style=MUTED)
         if self.tunnel_state == "open":
@@ -2370,11 +2403,10 @@ class _NoSecrets:
 
 
 def use_macos_trust() -> bool:
-    """Have macOS judge every HTTPS certificate this process meets (GitHub's API, the
-    tunnel's reachability check, anything added later), the way Safari does, instead of
-    Python's default: the certificate file of the OpenSSL it was built with, whose path a
-    packaged copy carries but whose file another Mac may not have. Returns whether it is
-    in use."""
+    """Have macOS judge HTTPS certificates using its system trust store. On other
+    platforms Python's normal certificate trust remains in place."""
+    if sys.platform != "darwin":
+        return False
     import ssl
 
     import truststore
@@ -2395,7 +2427,7 @@ def selfcheck() -> int:
     import ngrok                                               # noqa: F401  only that it loads
     if sys.platform == "darwin":
         from keyring.backends import macOS                     # noqa: F401
-    trusted = use_macos_trust()
+    trusted = sys.platform != "darwin" or use_macos_trust()
 
     async def look() -> bool:
         app = Frolic(ask_grange=False)
@@ -2434,7 +2466,8 @@ def main() -> int:
     if "--version" in sys.argv[1:]:
         print(app_version() or "(no version)")
         return 0
-    use_macos_trust()                    # before anything connects anywhere
+    if sys.platform == "darwin":
+        use_macos_trust()                    # before anything connects anywhere
     if "--selfcheck" in sys.argv[1:]:
         return selfcheck()
     start_log(log_dir())
