@@ -18,7 +18,7 @@ board: see [below](#made-to-work-with-agent-farm-and-agent-grange).
 Apple silicon · free and open source
 
 **Linux:** Linux Mint 22.3 / Ubuntu 24.04-base, amd64. The Debian package is built with
-`scripts/build_linux_deb.sh`; see [Linux installation](#linux-installation) below.
+`scripts/build_deb.sh`; see [Linux installation](#linux-installation) below.
 
 ![agent-frolic showing the open pull requests of two repositories: a card for each person and team something waits on, with their agents, the pull requests drawn as stacks, each with its age as a bar and a figure, each person's agents numbered beneath them, an agent with no open pull request on a line under its repository, each repository's line ending in the countdown to its next read, what needs effort, the drawer for the selected one, and the keys along the foot](docs/screenshot.png)
 
@@ -122,7 +122,7 @@ python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r requirements.lock
 .venv/bin/python main.py
 /usr/bin/python3 linux/host.py
-scripts/build_linux_deb.sh
+scripts/build_deb.sh
 ```
 
 The Linux host uses the system Python for GTK/VTE and starts the shared Textual core in its
@@ -544,7 +544,7 @@ python3 -m venv .venv
 
 On Linux, install the GTK/VTE host libraries (`python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91`)
 and start the desktop window with `/usr/bin/python3 linux/host.py`. Build its installable
-amd64 package with `scripts/build_linux_deb.sh`. `scripts/build_app.sh` builds the macOS app,
+amd64 package with `scripts/build_deb.sh`. `scripts/build_app.sh` builds the macOS app,
 and `scripts/release.sh` cuts a macOS release. A copy you build yourself does not update itself:
 only a macOS release carries the address of the updates.
 

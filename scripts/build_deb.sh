@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-fail() { printf 'build_linux_deb: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'build_deb: %s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Linux ] || fail "Linux is required"
 [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ] || fail "amd64 is required"
@@ -41,10 +41,10 @@ cp -a "$work/dist/agent-frolic-core" "$stage/usr/lib/agent-frolic/"
 install -m 755 linux/host.py "$stage/usr/lib/agent-frolic/host.py"
 install -m 644 VERSION "$stage/usr/lib/agent-frolic/VERSION"
 install -m 644 linux/agent-frolic.desktop "$stage/usr/share/applications/agent-frolic.desktop"
-install -m 644 linux/agent-frolic.png "$stage/usr/share/icons/hicolor/1024x1024/apps/agent-frolic.png"
+install -m 644 resources/icon.png "$stage/usr/share/icons/hicolor/1024x1024/apps/agent-frolic.png"
 install -m 644 LICENSE "$stage/usr/share/doc/agent-frolic/copyright"
 install -m 644 NOTICE "$stage/usr/share/doc/agent-frolic/NOTICE"
-sed "s/@VERSION@/$version/g" packaging/linux/control > "$stage/DEBIAN/control"
+sed "s/@VERSION@/$version/g" packaging/debian/control > "$stage/DEBIAN/control"
 
 step "Build and verify Debian package"
 dpkg-deb --build --root-owner-group "$stage" "$deb" >/dev/null

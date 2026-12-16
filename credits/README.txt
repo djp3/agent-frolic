@@ -27,7 +27,7 @@ used in the icon or anywhere else in the app.
 The rooster
 -----------
 
-  File:        macos/Resources/rooster.png
+  File:        resources/rooster.png
   What it is:  U+1F413 ROOSTER from Noto Emoji's 3D set. The file is unmodified.
   Source:      https://github.com/googlefonts/noto-emoji
                the file 3D/png/512/emoji_u1f413.png, as added by commit
@@ -56,16 +56,16 @@ The rooster
 The app icon
 ------------
 
-  Files:       macos/Resources/icon.svg         the drawing
-               macos/Resources/icon.png         the drawing at 1024 px
-               macos/Resources/icon-small.svg   the barn alone, for the 16 and 32 px sizes
-               macos/Resources/icon-small.png   that drawing at 1024 px
-               AppIcon.icns                     made from the two .png files by every
-                                                build; in the app
-               macos/Resources/icon.rendered.sha256
-                                                not artwork: the checksums of the files
-                                                above as they were when the .png files
-                                                were last rendered, which the build checks
+  Files:       resources/icon.svg         the drawing
+               resources/icon.png         the drawing at 1024 px; in the Linux package
+               resources/icon-small.svg   the barn alone, for the 16 and 32 px sizes
+               resources/icon-small.png   that drawing at 1024 px
+               AppIcon.icns               made from the two .png files by every build of
+                                          the Mac app; in the app
+               resources/icon.rendered.sha256
+                                          not artwork: the checksums of the files above as
+                                          they were when the .png files were last
+                                          rendered, which the build checks
   How made:    scripts/render_icon.sh renders the two drawings to the two .png files;
                scripts/make_icon.sh scales those into AppIcon.icns.
   What it is:  The rooster above, scaled, given a soft shadow, and stood in front of a

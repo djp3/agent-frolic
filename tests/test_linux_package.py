@@ -20,7 +20,7 @@ def test_linux_deb_contains_metadata_launcher_core_and_notices(tmp_path):
     output = tmp_path / "dist"
     env = {**os.environ, "AGENT_FROLIC_DIST_DIR": str(output)}
 
-    subprocess.run([str(ROOT / "scripts/build_linux_deb.sh")], cwd=ROOT, env=env,
+    subprocess.run([str(ROOT / "scripts/build_deb.sh")], cwd=ROOT, env=env,
                    check=True, timeout=600, capture_output=True, text=True)
 
     version = (ROOT / "VERSION").read_text().strip()
@@ -62,7 +62,7 @@ def test_linux_pyinstaller_spec_selects_the_platform_keyring_backend():
 
 
 def test_linux_package_declares_gtk_vte_and_secret_service_runtime_dependencies():
-    control = (ROOT / "packaging/linux/control").read_text()
+    control = (ROOT / "packaging/debian/control").read_text()
     for dependency in ("python3-gi", "gir1.2-gtk-3.0", "gir1.2-vte-2.91", "gnome-keyring"):
         assert dependency in control
 

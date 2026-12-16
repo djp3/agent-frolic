@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The app icon: scripts/make_icon.sh scales the two drawings (macos/Resources/icon.png, and
+"""The app icon: scripts/make_icon.sh scales the two drawings (resources/icon.png, and
 icon-small.png for 16 and 32 px) to the sizes an .icns holds, with the tools every Mac has."""
 import os
 import re
@@ -15,8 +15,8 @@ pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS icon too
 
 ROOT = Path(__file__).resolve().parent.parent
 MAKE = ROOT / "scripts" / "make_icon.sh"
-ICON = ROOT / "macos" / "Resources" / "icon.png"
-SMALL = ROOT / "macos" / "Resources" / "icon-small.png"
+ICON = ROOT / "resources" / "icon.png"
+SMALL = ROOT / "resources" / "icon-small.png"
 
 
 def make(source: Path, out: Path, small: Path = SMALL) -> subprocess.CompletedProcess:
@@ -108,11 +108,11 @@ def test_only_a_png_is_scaled(tmp_path):
     done; a file that is a PNG in name only would too."""
     named = tmp_path / "icon.png"
     named.write_text("a PNG in name only")
-    for wrong in (ROOT / "macos" / "Resources" / "icon.svg", named):
+    for wrong in (ROOT / "resources" / "icon.svg", named):
         done = make(wrong, tmp_path / "AppIcon.icns")
         assert done.returncode == 1 and f"make_icon: {wrong} is not a PNG" in done.stderr, wrong
         assert "wrote" not in done.stdout and not (tmp_path / "AppIcon.icns").exists()
-    done = make(ICON, tmp_path / "AppIcon.icns", small=ROOT / "macos" / "Resources" / "icon-small.svg")
+    done = make(ICON, tmp_path / "AppIcon.icns", small=ROOT / "resources" / "icon-small.svg")
     assert done.returncode == 1 and "icon-small.svg is not a PNG" in done.stderr     # the small one is checked too
 
 
@@ -139,7 +139,7 @@ def test_a_picture_of_the_wrong_size_is_refused_not_stretched(tmp_path):
 def test_the_drawing_writes_each_shape_once():
     """The barn's wall is its fill and the clip for what is drawn on it: written twice, the two
     can come apart and leave slivers."""
-    drawing = (ROOT / "macos" / "Resources" / "icon.svg").read_text()
+    drawing = (ROOT / "resources" / "icon.svg").read_text()
     assert drawing.count("M100 440 V252 L152 152 L256 86 L360 152 L412 252 V440 Z") == 1
     assert drawing.count('href="#wallshape"') == 2               # the fill, and the clip
     assert drawing.count("V440") == 12                           # the wall, and the eleven boards in one path
@@ -156,12 +156,12 @@ def check_rendered(folder: Path) -> subprocess.CompletedProcess:
 def test_the_pictures_are_the_drawings_as_they_stand():
     """The pictures are kept in git so a build needs no SVG tools: this is what says a
     drawing was changed and its picture left behind."""
-    done = check_rendered(ROOT / "macos" / "Resources")
+    done = check_rendered(ROOT / "resources")
     assert done.returncode == 0, done.stderr
 
 
 def test_a_drawing_changed_without_its_picture_rendered_again_is_caught(tmp_path):
-    resources = ROOT / "macos" / "Resources"
+    resources = ROOT / "resources"
     for changed in ("icon.svg", "icon-small.svg", "rooster.png", "icon.png"):
         folder = tmp_path / changed
         folder.mkdir()
@@ -182,7 +182,7 @@ def test_rendering_gives_the_pictures_that_are_kept(tmp_path):
     drawings, to the byte, and it records what it made them from."""
     if shutil.which("rsvg-convert") is None:
         pytest.skip("rsvg-convert is not installed")
-    resources = ROOT / "macos" / "Resources"
+    resources = ROOT / "resources"
     for name in ("icon.svg", "icon-small.svg", "rooster.png"):
         (tmp_path / name).write_bytes((resources / name).read_bytes())
     done = subprocess.run([str(RENDER), str(tmp_path)], capture_output=True, text=True, timeout=120)
@@ -209,4 +209,4 @@ def test_every_build_makes_the_icon_afresh():
 def test_the_build_makes_the_icon_with_it():
     build = (ROOT / "scripts" / "build_app.sh").read_text()
     assert "scripts/make_icon.sh" in build and "make_icon.swift" not in build
-    assert build.count("macos/Resources/icon.png") == 1          # the picture's path is written once
+    assert build.count("resources/icon.png") == 1          # the picture's path is written once
