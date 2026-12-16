@@ -2,8 +2,9 @@
 #   .venv/bin/pip-compile --generate-hashes --strip-extras --allow-unsafe \
 #       -o requirements.lock requirements.txt requirements-build.txt
 # so release builds move with it: scripts/release.sh builds the app from a new venv made from
-# requirements.lock with hash checking (scripts/locked_venv.sh), never from .venv.
+# requirements.lock with hash checking (scripts/locked_venv.sh), never from .venv. Then make
+# requirements-linux.lock again, as requirements-linux.txt says: it has what Linux needs besides.
 textual==8.2.8
-keyring==25.7.0         # the macOS Keychain, through the Security framework (keychain.py)
+keyring==25.7.0         # the system's store for secrets: the Keychain, the Secret Service (keychain.py)
 ngrok==1.7.0            # the tunnel GitHub's webhooks arrive through, run inside the app (tunnel.py)
-truststore==0.10.5      # HTTPS certificates judged by macOS, not by a file in the Python it was built with
+truststore==0.10.5      # HTTPS certificates judged by the system, not by a file in the Python it was built with

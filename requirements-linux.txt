@@ -1,0 +1,11 @@
+# What keyring needs on Linux besides, to reach the Secret Service (linux_desktop.py). They have
+# a lock of their own, so that the Mac app does not carry them: they bring the cryptography
+# library with them. Upgrade as requirements.txt says, and then
+#   .venv/bin/pip-compile --generate-hashes --strip-extras --allow-unsafe \
+#       -o requirements-linux.lock requirements-linux.txt
+# The constraint keeps what the two locks share at one version. On Linux both are installed in
+# one go (pip install --require-hashes -r requirements.lock -r requirements-linux.lock): keyring
+# asks for these there, and pip refuses a package that no lock names.
+-c requirements.lock
+secretstorage==3.5.0
+jeepney==0.9.0

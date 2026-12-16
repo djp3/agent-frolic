@@ -1,16 +1,20 @@
-#!/usr/bin/env bash
-# Build the Linux amd64 core and stage an installable Debian package.
+#!/bin/bash
+# Copyright (C) 2026 Don Patterson
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build the Linux package, dist/agent-frolic_<VERSION>_amd64.deb, for Ubuntu 24.04 and what is
+# made from it (Linux Mint 22). The counterpart of build_app.sh, around the same Python core.
+#   scripts/build_deb.sh                    # AGENT_FROLIC_DIST_DIR=<folder> puts it elsewhere
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
+PY=${PYTHON:-./.venv/bin/python3}
 
 fail() { printf 'build_deb: %s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Linux ] || fail "Linux is required"
 [ "$(dpkg --print-architecture 2>/dev/null || true)" = amd64 ] || fail "amd64 is required"
-[ -x .venv/bin/python ] || fail "create the development environment first (.venv/bin/python is missing)"
-[ -x .venv/bin/pyinstaller ] || fail "install the locked build dependencies first (.venv/bin/pyinstaller is missing)"
+scripts/check_python.sh "$PY"
 command -v dpkg-deb >/dev/null || fail "dpkg-deb is required"
 
 version=$(tr -d '\r\n' < VERSION)
@@ -24,7 +28,7 @@ trap 'rm -rf "$work"' EXIT
 
 step() { printf '\n==> %s\n' "$*"; }
 step "Build the Python core"
-AGENT_FROLIC_VERSION="$version" .venv/bin/pyinstaller --noconfirm --clean \
+"$PY" -m PyInstaller --noconfirm --clean --log-level WARN \
     --distpath "$work/dist" --workpath "$work/work" packaging/agent-frolic-core.spec
 core="$work/dist/agent-frolic-core/agent-frolic-core"
 [ -x "$core" ] || fail "PyInstaller did not create the core executable"

@@ -65,9 +65,3 @@ def test_linux_package_declares_gtk_vte_and_secret_service_runtime_dependencies(
     control = (ROOT / "packaging/debian/control").read_text()
     for dependency in ("python3-gi", "gir1.2-gtk-3.0", "gir1.2-vte-2.91", "gnome-keyring"):
         assert dependency in control
-
-
-def test_linux_lock_includes_secret_service_dependencies():
-    lock = (ROOT / "requirements.lock").read_text()
-    assert "secretstorage==" in lock.lower()
-    assert "jeepney==" in lock.lower()

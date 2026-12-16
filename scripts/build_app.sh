@@ -38,6 +38,7 @@ IDENTITY=${IDENTITY:--}
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
+scripts/check_python.sh "$PY"
 if [ "${SKIP_PYTHON:-0}" = 1 ] && [ -x dist/python/agent-frolic-core/agent-frolic-core ]; then
     step "python core: reusing dist/python/agent-frolic-core (SKIP_PYTHON=1)"
 else
