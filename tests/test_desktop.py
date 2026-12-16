@@ -4,8 +4,10 @@
 by current(), and no other module looks at the platform itself."""
 import ast
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -76,3 +78,37 @@ def test_the_packaged_app_loads_and_keeps_its_files_where_the_platform_says(tmp_
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, env=env, timeout=60)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == [str(tmp_path / logs), str(tmp_path / data), str(tmp_path / data)]
+
+
+BOARD = """
+import fcntl, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)         # it leads a session, and this is the session's terminal
+sys.path.insert(0, {root!r})
+import desktop
+desktop.{call}
+"""
+
+
+@pytest.mark.parametrize("call", ["start([{program!r}])", "hand_over([{program!r}], 'acme-web-pr-98')"])
+def test_what_the_board_started_outlives_it(tmp_path, call):
+    """For real: a board on a terminal of its own, as in the app's window, starts a program that
+    leaves another running (a browser, the part of a clipboard tool that has the text), and
+    ends. The terminal hung up on that one too: quitting the app closed the browser."""
+    import pty
+    left = tmp_path / "left"
+    program = tmp_path / "program"
+    program.write_text(f'#!/bin/sh\nsleep 30 >/dev/null 2>&1 &\necho $! > "{left}"\n')
+    program.chmod(0o755)
+    code = BOARD.format(root=str(ROOT), call=call.format(program=str(program)))
+    ours, its = pty.openpty()
+    try:
+        board = subprocess.run([sys.executable, "-c", code], stdin=its, stdout=its, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True, timeout=30)
+    finally:
+        os.close(its)
+        os.close(ours)
+    assert board.returncode == 0, board.stderr
+    time.sleep(0.3)                                            # for a hang-up to arrive
+    running = int(left.read_text())
+    os.kill(running, 0)                                        # raises when it is not there any more
+    os.kill(running, signal.SIGTERM)

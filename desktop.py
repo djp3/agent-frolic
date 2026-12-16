@@ -64,9 +64,13 @@ class Desktop(ABC):
 
 def start(command: list[str], env: dict[str, str] | None = None) -> None:
     """Run a program that opens something, named by its full path and handed its arguments one
-    by one: nothing goes through a shell. One that says it failed is CalledProcessError."""
-    opener = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    by one: nothing goes through a shell. One that says it failed is CalledProcessError.
+
+    It runs in a session of its own, away from the terminal the board is drawn on. When the
+    board ends, that terminal hangs up on every program in the board's session, and a browser
+    that was started from here would close with it."""
+    opener = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         code = opener.wait(timeout=OPEN_WAIT_S)
     except subprocess.TimeoutExpired:
@@ -79,9 +83,11 @@ def start(command: list[str], env: dict[str, str] | None = None) -> None:
 def hand_over(command: list[str], text: str, env: dict[str, str] | None = None) -> None:
     """Run a program that puts its input on the clipboard, and give it this text. As `start`,
     nothing goes through a shell. What is copied here is a repository's name and a number, with
-    a command before them or not: plain ASCII, which is read alike whatever the app's locale is."""
+    a command before them or not: plain ASCII, which is read alike whatever the app's locale is.
+    On Linux the program leaves a part of itself running, which has the text until something else
+    is copied: so it too has a session of its own, and what was copied outlives the board."""
     subprocess.run(command, input=text.encode("ascii"), env=env, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=COPY_WAIT_S, check=True)
+                   stderr=subprocess.DEVNULL, timeout=COPY_WAIT_S, check=True, start_new_session=True)
 
 
 def current() -> Desktop:
