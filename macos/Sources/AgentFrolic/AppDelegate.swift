@@ -35,6 +35,14 @@ enum Theme {
 final class FirstClickTerminalView: LocalProcessTerminalView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// A click on what Metal draws is a click on this view. Drawn with Metal, the terminal is a
+    /// view of its own laid over this one, and AppKit would ask that one whether the first
+    /// click counts: it says no. (The scroller and the find bar keep their clicks.)
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit?.layer is CAMetalLayer ? self : hit
+    }
+
     private let leaving = PointerLeaving()
     /// Tells `leaving` when the pointer goes out of this view, whatever size the window has
     /// by then and whether or not the app is in front. SwiftTerm keeps an area of its own,
@@ -86,7 +94,8 @@ final class PointerLeaving: NSResponder {
 /// Sparkle reads the feed named in Info.plist (SUFeedURL: the appcast attached to the
 /// newest GitHub release) once a day and on Check for Updates. Its own window offers the
 /// update and shows that release's notes, which scripts/release.sh embeds in the appcast.
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, LocalProcessTerminalViewDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation,
+                         LocalProcessTerminalViewDelegate {
     /// The bundle's release number ("0.1.4"); the board gets it as AGENT_FROLIC_VERSION.
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     /// Shown until the board sets a title of its own (via OSC 0: the same words, then a hammer
@@ -103,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
     private var coreRunning = false
     /// Set by Restart Board; consumed when the old process has actually gone away.
     private var restartRequested = false
+    /// Whether the board was last told that its window can be seen (tellSight). A board that
+    /// was told nothing takes it that it can.
+    private var toldInSight = true
 
     private let defaults = UserDefaults.standard
     private var fontSize: CGFloat {
@@ -117,6 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
     private var fontSmoothing: Bool {
         get { defaults.object(forKey: "fontSmoothing") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "fontSmoothing") }
+    }
+    /// Whether the terminal is drawn with Metal, by the graphics chip (drawWithMetal). On, unless
+    /// it was turned off in the View menu.
+    private var metal: Bool {
+        get { defaults.object(forKey: "metal") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "metal") }
     }
     private var currentFont: NSFont { Theme.font(named: fontName, size: fontSize) }
     private weak var fontMenu: NSMenu?
@@ -191,10 +209,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
         w.contentView?.addSubview(t)
         terminal = t
         window = w
+        drawWithMetal(metal)                          // once the view is in a window, as SwiftTerm asks
 
         w.makeKeyAndOrderFront(nil)
         w.makeFirstResponder(t)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Has SwiftTerm draw with Metal, or the way it does by itself, with Core Graphics. That
+    /// paints everything from the first row that changed to the last, on the processor: with
+    /// one wheel turning among the cards and one in the list, nearly the whole window, eight
+    /// times a second. With Metal it makes ready only the rows that changed, and the graphics
+    /// chip puts them together. SwiftTerm calls it experimental, so the View menu has a way
+    /// back; and where Metal cannot be had, the terminal goes on as it was.
+    private func drawWithMetal(_ on: Bool) {
+        do {
+            try terminal.setUseMetal(on)
+        } catch {
+            NSLog("agent-frolic: the terminal is drawn without Metal: %@", String(describing: error))
+        }
+    }
+
+    /// The window has gone out of everyone's sight, or come back.
+    func windowDidChangeOcclusionState(_ notification: Notification) { tellSight() }
+
+    /// Tells the board when nobody can see its window: minimized, hidden, wholly behind others,
+    /// on another desktop, or on a screen that is off. It stops drawing then, which is most of
+    /// the work it does, and goes on reading GitHub. SwiftTerm goes by the same state and paints
+    /// nothing then, but the board cannot know that by itself. It is told with a key that no
+    /// keyboard has, F34 or F35 as a terminal sends it (main.OUT_OF_SIGHT, main.IN_SIGHT).
+    private func tellSight() {
+        let inSight = window.occlusionState.contains(.visible)
+        guard coreRunning, inSight != toldInSight else { return }
+        toldInSight = inSight
+        terminal.process.send(data: Array((inSight ? "\u{1b}[57398u" : "\u{1b}[57397u").utf8)[...])
     }
 
     // MARK: - the Python core
@@ -233,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
         }
         terminal.feed(text: "\u{1b}[2J\u{1b}[H")
         coreRunning = true
+        toldInSight = true
         terminal.startProcess(executable: exe, args: [], environment: childEnvironment(), execName: "agent-frolic-core")
     }
 
@@ -250,7 +299,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
-        DispatchQueue.main.async { [weak self] in self?.window.title = title.isEmpty ? self?.defaultTitle ?? "" : title }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.window.title = title.isEmpty ? self.defaultTitle : title
+            // A board that sets its title is up and listening. One that was started while its
+            // window was out of sight is told so now: nothing will change to tell it later.
+            self.tellSight()
+        }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
@@ -314,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
         view.addItem(item("Font", buildFontMenu()))
         let smoothing = view.addItem(withTitle: "Font Smoothing", action: #selector(toggleSmoothing(_:)), keyEquivalent: "")
         smoothing.state = fontSmoothing ? .on : .off
+        view.addItem(withTitle: "Draw with Metal", action: #selector(toggleMetal(_:)), keyEquivalent: "")
         bar.addItem(item("View", view))
 
         let board = NSMenu(title: "Board")
@@ -374,6 +430,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
         terminal.fontSmoothing = fontSmoothing
         terminal.needsDisplay = true
         sender.state = fontSmoothing ? .on : .off
+    }
+
+    @objc func toggleMetal(_ sender: Any?) {
+        metal = !terminal.isUsingMetalRenderer
+        drawWithMetal(metal)
+    }
+
+    /// Asked as a menu opens. The check beside Draw with Metal says how the terminal is drawn,
+    /// not what was asked for: the two differ where Metal cannot be had.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleMetal(_:)) { item.state = terminal.isUsingMetalRenderer ? .on : .off }
+        return true
     }
 
     @objc func biggerText(_ sender: Any?) { setFontSize(fontSize + 1) }

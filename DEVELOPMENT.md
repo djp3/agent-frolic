@@ -9,7 +9,7 @@ built and released.
 | path | what it is |
 |------|------------|
 | `main.py` | the app: its state, the setup screen, and everything that talks to the outside |
-| `board.py`, `canvas.py`, `theme.py` | the board, and how it is drawn |
+| `board.py`, `canvas.py`, `rows.py`, `theme.py` | the board, and how it is drawn: whole, but sent to the screen only where it changed |
 | `picture.py`, `standing.py` | what the board draws, worked out from what was read: who must act, the stacks, the agents |
 | `githubapi.py`, `pulls.py` | GitHub: its API, and the pull requests read from it |
 | `webhook.py`, `tunnel.py` | GitHub's webhooks: the receiver on this computer, and the ngrok tunnel that leads to it |
@@ -53,6 +53,14 @@ nothing of agent-frolic's but `desktop.py`.
 The shared tests run as on the Mac wherever they run (`one_platform` in `tests/conftest.py`), so
 that the words on screen can be written down in them. Each platform's own are in
 `tests/test_mac_desktop.py` and `tests/test_linux_desktop.py`.
+
+**The windows** tell the board, through its terminal, two things a terminal has no word for:
+
+- the pointer has left: one more move, to the window's edge;
+- nobody can see the window (minimized, wholly behind others, on another desktop), and later that
+  it can be seen again: the keys F34 and F35, which no keyboard has. In between the board draws
+  nothing, which is most of its work, and reads GitHub as ever (`Frolic.see`). A terminal that
+  says nothing of it, iTerm2 say, has a board that always draws.
 
 **Another system**, Windows say, is a sibling of these two:
 
@@ -101,6 +109,9 @@ is on the page of its **Linux** run, under Artifacts. Install it, and check that
 7. Chosen from the menu while it is open, it comes forward, and there is still one window.
 8. The history of a pull request comes up where the pointer rests for two seconds, and does not
    when the pointer has left the window.
+9. With an agent at work, `top` shows `agent-frolic-core` using a few percent of a processor. Some
+   ten seconds after the window is minimized, or wholly covered by another, it uses next to none,
+   and the board is up to date the moment the window is back. Try it on Wayland and on X11.
 
 ## Building the Mac app
 
@@ -108,6 +119,10 @@ is on the page of its **Linux** run, under Artifacts. Install it, and check that
 
 It is signed with the Developer ID in the keychain, or ad hoc when there is none. A copy built so
 does not update itself: only a release carries the address of the updates.
+
+The window has SwiftTerm draw with Metal, which SwiftTerm calls experimental. When something looks
+wrong, see whether it still does with **View ▸ Draw with Metal** off. After an update of SwiftTerm,
+look at the board both ways, on a Retina screen and on an ordinary one.
 
 ## Dependencies
 

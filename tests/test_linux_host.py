@@ -169,6 +169,10 @@ class Window:
     def show_all(self):
         self.on_screen = True
 
+    def get_frame_clock(self):
+        assert self.on_screen                                  # a window that was never shown has none
+        return SimpleNamespace(connect=self.connect)
+
     def hide(self):
         self.on_screen = False
 
@@ -194,7 +198,9 @@ def opened(monkeypatch):
     terminal.get_window_title = lambda: terminal.name
     terminal.told = []
     terminal.feed_child = terminal.told.append
-    windows, order, quits, starts = [], [], [], []
+    terminal.asked = 0                                         # how often it asked to be painted
+    terminal.queue_draw = lambda: setattr(terminal, "asked", terminal.asked + 1)
+    windows, order, quits, starts, timers = [], [], [], [], []
 
     def window(application, title):
         windows.append(Window(application, title))
@@ -221,9 +227,10 @@ def opened(monkeypatch):
     gdk = SimpleNamespace(KEY_v=118, KEY_V=86, KEY_Return=RETURN, KEY_KP_Enter=0xff8d,
                           set_program_class=lambda name: order.append(("class", name)),
                           CrossingMode=SimpleNamespace(NORMAL=0, GRAB=1),
+                          WindowState=SimpleNamespace(ICONIFIED=2, FOCUSED=128),
                           ModifierType=SimpleNamespace(CONTROL_MASK=CONTROL, SHIFT_MASK=SHIFT))
     vte = SimpleNamespace(Terminal=lambda: terminal, PtyFlags=SimpleNamespace(DEFAULT=0))
-    glib = SimpleNamespace(idle_add=lambda callback: callback(), timeout_add=lambda *args: None,
+    glib = SimpleNamespace(idle_add=lambda callback: callback(), timeout_add=lambda wait, callback: timers.append((wait, callback)),
                            set_prgname=lambda name: order.append(("program", name)))
     gi, repository = ModuleType("gi"), ModuleType("gi.repository")
     gi.require_version = lambda *args: None
@@ -234,8 +241,13 @@ def opened(monkeypatch):
     assert host.run(["core"], Path("/logs/agent-frolic.log")) == 0
     signals = []
     monkeypatch.setattr(host.os, "kill", lambda pid, sig: signals.append(sig))
+    (wait, look), = timers
+    assert wait == host.LOOK_S * 1000
     return SimpleNamespace(terminal=terminal, window=windows[0], windows=windows, order=order, quits=quits,
-                           signals=signals, start=starts[0],
+                           signals=signals, start=starts[0], look=look,
+                           paints=lambda: windows[0].handlers["after-paint"](None),
+                           state=lambda now: windows[0].handlers["window-state-event"](
+                               windows[0], SimpleNamespace(new_window_state=now)),
                            close=lambda: windows[0].handlers["delete-event"](windows[0], None),
                            press=lambda key, state=0: terminal.handlers["key-press-event"](
                                terminal, SimpleNamespace(keyval=key, state=state)),
@@ -269,6 +281,59 @@ def test_the_board_is_told_when_the_pointer_leaves_the_window(opened):
     opened.ends(1 << 8)                                        # no board: nothing to tell
     leave(opened.terminal, SimpleNamespace(mode=0))
     assert len(opened.terminal.told) == 1
+
+
+def test_the_board_is_told_when_its_window_is_minimized_and_when_it_is_back(opened):
+    told = opened.terminal.told
+    assert opened.state(128) is False and told == []           # it has the keyboard: it can be seen, as before
+    assert opened.state(2) is False and told == [host.OUT_OF_SIGHT]
+    opened.state(2)                                            # said once
+    opened.state(128)
+    assert told == [host.OUT_OF_SIGHT, host.IN_SIGHT]
+
+
+def test_a_window_the_desktop_no_longer_paints_cannot_be_seen(opened):
+    """Wholly behind others, or on another workspace: GTK 3 says nothing of it, so the window asks
+    to be painted every few seconds, and was not."""
+    told = opened.terminal.told
+    for _ in range(3):
+        assert opened.look() is True                           # it goes on looking
+        opened.paints()
+    assert told == [] and opened.terminal.asked == 3
+    opened.look()                                              # this one asks, and nothing is painted
+    assert told == []
+    opened.look()
+    opened.look()
+    assert told == [host.OUT_OF_SIGHT]
+    opened.paints()                                            # painted as it comes back: told at once,
+    assert told == [host.OUT_OF_SIGHT, host.IN_SIGHT]          # not at the next look
+    opened.look()
+    assert len(told) == 2
+
+
+def test_a_window_that_never_hears_of_being_painted_is_taken_to_be_seen(opened):
+    for _ in range(4):
+        opened.look()
+    assert opened.terminal.told == []
+
+
+def test_a_minimized_window_that_is_painted_all_the_same_cannot_be_seen(opened):
+    opened.state(2)
+    opened.look()
+    opened.paints()
+    opened.look()
+    assert opened.terminal.told == [host.OUT_OF_SIGHT]
+
+
+def test_a_board_started_out_of_sight_is_told_once_it_listens(opened):
+    """It stopped while the window was minimized, and was started again: the new one was told
+    nothing. It sets its title when it is up."""
+    opened.state(2)
+    opened.ends(1 << 8)
+    opened.press(RETURN)
+    opened.terminal.told.clear()
+    opened.terminal.handlers["window-title-changed"](opened.terminal)
+    assert opened.terminal.told == [host.OUT_OF_SIGHT]
 
 
 def test_what_the_board_is_told_then_is_a_move_to_a_cell_where_it_shows_no_history():
