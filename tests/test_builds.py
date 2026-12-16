@@ -92,7 +92,7 @@ def test_every_workflow_uses_the_builds_python_the_locks_and_actions_pinned_to_a
     assert found == ["linux-ci.yml", "linux-package.yml", "macos-ci.yml"]
     for name in found:
         text = workflow(name)
-        assert re.findall(r'python-version: "([^"]+)"', text) == [build_python()], name
+        assert re.findall(r'python-version: "([^"]+)"', text) == [build_python()], name      # in one job of each
         locks = re.search(r"pip install --require-hashes (.*)", text)[1]
         assert ("requirements-linux.lock" in locks) is ("ubuntu" in text) and "requirements.lock" in locks, name
         uses = re.findall(r"uses: (\S+)", text)
@@ -104,6 +104,18 @@ def test_the_releases_linux_package_is_built_from_its_tag_with_no_key_of_ours():
     text = workflow("linux-package.yml")
     assert '[ "$GITHUB_REF_TYPE" = tag ]' in text and '[ "v$VERSION" = "$GITHUB_REF_NAME" ]' in text
     assert "secrets." not in text and "on:\n  workflow_dispatch:" in text and "pull_request" not in text
+
+
+def test_what_can_change_a_release_is_never_where_other_peoples_code_runs():
+    """One step built the package and attached it, with the token for the second in the reach of
+    PyInstaller and every package in the app. A step of its own would not do: one can leave
+    something behind for the next on the same machine. A job has a machine of its own."""
+    build, attach = re.split(r"(?m)^  (?:build|attach):$", workflow("linux-package.yml"))[1:]
+    assert re.search(r"(?m)^permissions:\n  contents: read$", workflow("linux-package.yml"))
+    assert "permissions:" not in build and "token" not in build.lower() and "persist-credentials: false" in build
+    assert "scripts/build_deb.sh" in build and "pip install" in build
+    assert "permissions:\n      contents: write" in attach and "needs: build" in attach and "github.token" in attach
+    assert not re.search(r"checkout|setup-python|scripts/|python|pip ", attach)
 
 
 GH = r"""#!/bin/bash
