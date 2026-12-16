@@ -10,6 +10,7 @@ import pytest
 
 import linux.host as host
 import main
+from board import Board
 from linux_desktop import LinuxDesktop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -191,6 +192,8 @@ def opened(monkeypatch):
     terminal.feed = lambda data: setattr(terminal, "said", terminal.said + data)
     terminal.reset = lambda *args: setattr(terminal, "resets", terminal.resets + 1)
     terminal.get_window_title = lambda: terminal.name
+    terminal.told = []
+    terminal.feed_child = terminal.told.append
     windows, order, quits, starts = [], [], [], []
 
     def window(application, title):
@@ -217,6 +220,7 @@ def opened(monkeypatch):
     gio = SimpleNamespace(ApplicationFlags=SimpleNamespace(DEFAULT_FLAGS="one copy", NON_UNIQUE="any number"))
     gdk = SimpleNamespace(KEY_v=118, KEY_V=86, KEY_Return=RETURN, KEY_KP_Enter=0xff8d,
                           set_program_class=lambda name: order.append(("class", name)),
+                          CrossingMode=SimpleNamespace(NORMAL=0, GRAB=1),
                           ModifierType=SimpleNamespace(CONTROL_MASK=CONTROL, SHIFT_MASK=SHIFT))
     vte = SimpleNamespace(Terminal=lambda: terminal, PtyFlags=SimpleNamespace(DEFAULT=0))
     glib = SimpleNamespace(idle_add=lambda callback: callback(), timeout_add=lambda *args: None,
@@ -253,6 +257,27 @@ def test_the_window_and_its_menu_entry_share_one_name(opened):
     assert entry.name == f"{host.APP_ID}.desktop"
     fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
     assert fields["StartupWMClass"] == host.APP_ID and fields["Icon"] == host.NAME == Window.icon
+
+
+def test_the_board_is_told_when_the_pointer_leaves_the_window(opened):
+    """It heard only of moves: the history of the pull request the pointer was last seen on came
+    up over the board two seconds after the pointer had gone."""
+    leave = opened.terminal.handlers["leave-notify-event"]
+    assert leave(opened.terminal, SimpleNamespace(mode=1)) is False and opened.terminal.told == []     # a button held
+    assert leave(opened.terminal, SimpleNamespace(mode=0)) is False
+    assert opened.terminal.told == [host.POINTER_GONE]
+    opened.ends(1 << 8)                                        # no board: nothing to tell
+    leave(opened.terminal, SimpleNamespace(mode=0))
+    assert len(opened.terminal.told) == 1
+
+
+def test_what_the_board_is_told_then_is_a_move_to_a_cell_where_it_shows_no_history():
+    """As Textual reads it, and as the board takes a pointer there."""
+    from textual import events
+    from textual._xterm_parser import XTermParser
+    move, = XTermParser().feed(host.POINTER_GONE.decode())
+    assert isinstance(move, events.MouseMove) and (move.x, move.y, move.button) == (0, 0, 0)
+    assert Board.under(SimpleNamespace(), 0, 0) is None
 
 
 def test_the_windows_title_is_the_boards_as_on_the_mac(opened):

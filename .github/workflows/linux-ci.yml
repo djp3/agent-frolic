@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 hicolor-icon-theme xvfb xauth x11-utils \
-            dbus-daemon
+            dbus-daemon xdotool
       - name: Install the locked Python packages, each checked against its hash
         run: |
           python -m venv .venv

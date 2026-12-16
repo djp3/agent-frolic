@@ -1204,7 +1204,7 @@ class Board(Screen):
         or on its line where it needs effort, as a click finds it (on_click). None anywhere
         else, and in the screen's outermost cells whatever is drawn there: a pointer that
         leaves the window is last heard of at the window's edge (the app's window says so
-        as it goes: AppDelegate.swift), and one that has left rests on nothing."""
+        as it goes: AppDelegate.swift, linux/host.py), and one that has left rests on nothing."""
         if not (0 < x < self.size.width - 1 and 0 < y < self.size.height - 1):
             return None
         box = self.query_one("#map").region

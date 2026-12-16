@@ -12,8 +12,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 pytestmark = [
     pytest.mark.skipif(sys.platform != "linux", reason="the window is GTK's, on Linux"),
-    pytest.mark.skipif(any(shutil.which(tool) is None for tool in ("xvfb-run", "xprop", "dbus-run-session")),
-                       reason="needs xvfb, x11-utils and dbus-daemon"),
+    pytest.mark.skipif(any(shutil.which(tool) is None for tool in ("xvfb-run", "xprop", "dbus-run-session", "xdotool")),
+                       reason="needs xvfb, x11-utils, dbus-daemon and xdotool"),
 ]
 
 
@@ -100,3 +100,22 @@ echo "it ended with $?"
                        opened=False)
     assert "on screen: False" in done.stdout and "it ended with 0" in done.stdout, done.stderr
     assert (tmp_path / "ended").read_text() == "by itself\n"
+
+
+def test_the_board_hears_that_the_pointer_has_left(tmp_path):
+    """The board writes down what its terminal sends it; it asks for the pointer's moves as
+    Textual does."""
+    board = f"""stty raw -echo
+printf '\\033[?1003h\\033[?1006h\\033]0;a made-up title\\007'
+touch "{tmp_path}/ready"
+exec cat > "{tmp_path}/heard\""""
+    on_a_screen(tmp_path, board, f"""
+for _ in $(seq 100); do [ -f "{tmp_path}/ready" ] && break; sleep 0.2; done
+ID=$(xdotool search --sync --onlyvisible --name 'a made-up title' | tail -1)
+xdotool windowmove $ID 0 0 windowsize $ID 600 400; sleep 1
+xdotool mousemove 300 200; sleep 0.5; xdotool mousemove 320 210; sleep 0.5
+xdotool mousemove 1000 700; sleep 1; pkill -P $HOST; kill $HOST""")
+    heard = (tmp_path / "heard").read_bytes()
+    *_, first, second, last = heard.split(b"\x1b[<")             # (moving the window told of a move as well)
+    assert first != second and b"35;1;1M" not in (first, second), heard     # the two over the board,
+    assert last == b"35;1;1M", heard                                       # and the one as it left

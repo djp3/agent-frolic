@@ -22,6 +22,9 @@ NAME = "agent-frolic"
 # over the network, and then gives its background jobs main.QUIT_GRACE_S. Cut short, it could
 # leave the tunnel open at ngrok, which lets an account have one, and the next start would fail.
 STOP_WAIT_S = 10.0
+# A move of the pointer to the first cell of the screen, with no button held, as a terminal
+# tells a program that asked for the pointer's moves.
+POINTER_GONE = b"\x1b[<35;1;1M"
 PTY_FLAGS_DEFAULT = 0
 
 
@@ -199,6 +202,7 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
                            pty_flags=Vte.PtyFlags.DEFAULT)
         terminal.connect("window-title-changed", title_changed)
         terminal.connect("key-press-event", key_pressed)
+        terminal.connect("leave-notify-event", pointer_left)
         window.connect("delete-event", close_window)
         window.show_all()
         GLib.idle_add(core.start)
@@ -217,6 +221,15 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
             start_again()
             return True
         return _paste_key(terminal, event, Gtk, Gdk)
+
+    def pointer_left(_terminal, event):
+        """The board brings up the history of a pull request the pointer rests on, and hears
+        only of moves: one that goes out of the window would rest where it was last seen. It
+        is told of one more, to the edge, where it shows none. (The Mac's window does so too:
+        PointerLeaving.) Not while a button is held, when the pointer is still the board's."""
+        if event.mode == Gdk.CrossingMode.NORMAL and core.pid is not None:
+            terminal.feed_child(POINTER_GONE)
+        return False
 
     def child_exited(status):
         nonlocal closing, again, stopped
