@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Agent Frolic
-Comment=Review pull requests with your agent team
+Name=agent-frolic
+Comment=Every open pull request, and who each one waits on
 Exec=/usr/bin/python3 /usr/lib/agent-frolic/host.py /usr/lib/agent-frolic/agent-frolic-core/agent-frolic-core
 Icon=agent-frolic
 Terminal=false
 Categories=Development;
 StartupNotify=true
+StartupWMClass=net.djp3.agent-frolic

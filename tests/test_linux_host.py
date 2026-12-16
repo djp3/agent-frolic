@@ -3,9 +3,15 @@
 """The GTK/VTE host starts and stops the shared Python core."""
 import signal
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import pytest
+
 import linux.host as host
+from linux_desktop import LinuxDesktop
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class FakeTerminal:
@@ -123,59 +129,133 @@ def test_spawn_failure_is_reported_without_claiming_a_child_started():
     assert errors == [failure] and core.pid is None
 
 
-def test_gui_host_pastes_from_control_v_and_control_shift_v(monkeypatch):
+# ---- the window, with GTK stood in for (test_linux_window.py opens a real one) -----------
+
+class Window:
+    icon = None
+
+    def __init__(self, title):
+        self.title, self.handlers, self.destroyed = title, {}, False
+
+    def set_title(self, title):
+        self.title = title
+
+    def connect(self, name, callback):
+        self.handlers[name] = callback
+
+    def destroy(self):
+        self.destroyed = True
+
+    set_default_size = add = lambda self, *args: None
+    show_all = lambda self: None                                                          # noqa: E731
+
+    @staticmethod
+    def set_default_icon_name(name):
+        Window.icon = name
+
+
+CONTROL, SHIFT, RETURN = 4, 1, 0xff0d
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """The window as host.run() opens it, up to the point where GTK takes over."""
     terminal = FakeTerminal()
-    terminal.paste_count = 0
-    terminal.set_scrollback_lines = lambda *_args: None
-    terminal.set_audible_bell = lambda *_args: None
-    terminal.paste_clipboard = lambda: setattr(terminal, "paste_count", terminal.paste_count + 1)
+    terminal.pasted, terminal.said, terminal.resets, terminal.name = 0, b"", 0, ""
+    terminal.set_scrollback_lines = terminal.set_audible_bell = lambda *args: None
+    terminal.paste_clipboard = lambda: setattr(terminal, "pasted", terminal.pasted + 1)
+    terminal.feed = lambda data: setattr(terminal, "said", terminal.said + data)
+    terminal.reset = lambda *args: setattr(terminal, "resets", terminal.resets + 1)
+    terminal.get_window_title = lambda: terminal.name
+    windows, order, quits = [], [], []
 
-    class Window:
-        def __init__(self, **_kwargs):
-            pass
+    def window(title):
+        windows.append(Window(title))
+        return windows[-1]
 
-        def set_default_size(self, *_args):
-            pass
-
-        def add(self, _terminal):
-            pass
-
-        def connect(self, *_args):
-            pass
-
-        def show_all(self):
-            pass
-
-        def destroy(self):
-            pass
-
-    control, shift = 4, 1
-    gtk = SimpleNamespace(
-        init=lambda _args: None,
-        Window=Window,
-        main=lambda: None,
-        main_quit=lambda: None,
-        accelerator_get_default_mod_mask=lambda: control | shift,
-    )
-    gdk = SimpleNamespace(KEY_v=118, KEY_V=86,
-                          ModifierType=SimpleNamespace(CONTROL_MASK=control, SHIFT_MASK=shift))
-    vte = SimpleNamespace(Terminal=lambda: terminal,
-                          PtyFlags=SimpleNamespace(DEFAULT=0))
-    glib = SimpleNamespace(idle_add=lambda *_args: None, timeout_add=lambda *_args: None)
-    gi = ModuleType("gi")
-    required_versions = []
-    gi.require_version = lambda *args: required_versions.append(args)
-    repository = ModuleType("gi.repository")
+    window.set_default_icon_name = Window.set_default_icon_name
+    gtk = SimpleNamespace(init=lambda args: order.append("gtk"), Window=window, main=lambda: None,
+                          main_quit=lambda: quits.append(True),
+                          accelerator_get_default_mod_mask=lambda: CONTROL | SHIFT)
+    gdk = SimpleNamespace(KEY_v=118, KEY_V=86, KEY_Return=RETURN, KEY_KP_Enter=0xff8d,
+                          set_program_class=lambda name: order.append(("class", name)),
+                          ModifierType=SimpleNamespace(CONTROL_MASK=CONTROL, SHIFT_MASK=SHIFT))
+    vte = SimpleNamespace(Terminal=lambda: terminal, PtyFlags=SimpleNamespace(DEFAULT=0))
+    glib = SimpleNamespace(idle_add=lambda callback: callback(), timeout_add=lambda *args: None,
+                           set_prgname=lambda name: order.append(("program", name)))
+    gi, repository = ModuleType("gi"), ModuleType("gi.repository")
+    gi.require_version = lambda *args: None
     repository.GLib, repository.Gtk, repository.Gdk, repository.Vte = glib, gtk, gdk, vte
     monkeypatch.setitem(sys.modules, "gi", gi)
     monkeypatch.setitem(sys.modules, "gi.repository", repository)
+    monkeypatch.setenv("AGENT_FROLIC_VERSION", "9.9.9")
+    assert host.run(["core"], Path("/logs/agent-frolic.log")) == 0
+    return SimpleNamespace(terminal=terminal, window=windows[0], order=order, quits=quits,
+                           press=lambda key, state=0: terminal.handlers["key-press-event"](
+                               terminal, SimpleNamespace(keyval=key, state=state)),
+                           ends=lambda status: terminal.handlers["child-exited"](terminal, status))
 
-    host.run(["core"])
 
-    assert ("Gdk", "3.0") in required_versions
-    handler = terminal.handlers.get("key-press-event")
-    assert callable(handler)
-    assert handler(terminal, SimpleNamespace(keyval=gdk.KEY_v, state=control)) is True
-    assert handler(terminal, SimpleNamespace(keyval=gdk.KEY_V, state=control | shift)) is True
-    assert handler(terminal, SimpleNamespace(keyval=ord("x"), state=control | shift)) is False
-    assert terminal.paste_count == 2
+def test_control_v_and_control_shift_v_paste(opened):
+    assert opened.press(118, CONTROL) is True and opened.press(86, CONTROL | SHIFT) is True
+    assert opened.press(ord("x"), CONTROL | SHIFT) is False and opened.press(RETURN) is False
+    assert opened.terminal.pasted == 2
+
+
+def test_the_window_and_its_menu_entry_share_one_name(opened):
+    """A dock ties a running window to its menu entry by the entry's file name (GNOME, Wayland)
+    or its StartupWMClass (X11). The window's is made from the program's name, which must be
+    set before GTK starts: it was this script's, host.py."""
+    assert opened.order == [("program", host.APP_ID), "gtk", ("class", host.APP_ID)]
+    entry, = (ROOT / "linux").glob("*.desktop")
+    assert entry.name == f"{host.APP_ID}.desktop"
+    fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
+    assert fields["StartupWMClass"] == host.APP_ID and fields["Icon"] == host.NAME == Window.icon
+
+
+def test_the_windows_title_is_the_boards_as_on_the_mac(opened):
+    assert opened.window.title == "agent-frolic"
+    opened.terminal.name = "🐓 agent-frolic v9.9.9 🔨"
+    opened.terminal.handlers["window-title-changed"](opened.terminal)
+    assert opened.window.title == "🐓 agent-frolic v9.9.9 🔨"
+    opened.terminal.name = ""                                  # handed back, as the board ends
+    opened.terminal.handlers["window-title-changed"](opened.terminal)
+    assert opened.window.title == "agent-frolic"
+
+
+def test_the_window_closes_when_the_board_is_quit(opened):
+    opened.ends(0)
+    assert opened.window.destroyed and opened.quits == [True] and opened.terminal.said == b""
+
+
+@pytest.mark.parametrize("status, how", [(1 << 8, "exited with code 1"), (signal.SIGSEGV, "was ended by signal 11")])
+def test_a_board_that_stopped_on_its_own_says_so_and_return_starts_it_again(opened, status, how):
+    """The window closed with it, and nothing said why."""
+    opened.terminal.spawn = None
+    opened.ends(status)
+    said = opened.terminal.said.decode()
+    assert how in said and "details: /logs/agent-frolic.log" in said and "return starts the board again" in said
+    assert not opened.window.destroyed and opened.quits == [] and opened.terminal.spawn is None
+    assert opened.press(RETURN) is True
+    assert opened.terminal.spawn[2] == ["core"] and opened.terminal.resets == 1         # started, on a clean screen
+    assert opened.press(RETURN) is False                                                # the board's own key again
+    opened.ends(0)
+    assert opened.window.destroyed and opened.quits == [True]
+
+
+def test_a_window_with_a_stopped_board_can_be_closed(opened):
+    opened.ends(1 << 8)
+    opened.window.handlers["delete-event"](opened.window, None)
+    assert opened.quits == [True]
+
+
+def test_the_log_it_names_is_the_one_the_core_keeps(tmp_path, monkeypatch):
+    """The window runs under another Python and cannot ask the core's modules."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for state in (None, str(tmp_path / "state"), "not/absolute"):
+        environ = {} if state is None else {"XDG_STATE_HOME": state}
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        for name, value in environ.items():
+            monkeypatch.setenv(name, value)
+        assert host.log_path(environ, tmp_path, None) == LinuxDesktop().app_log_dir("agent-frolic") / "agent-frolic.log"
+    assert host.log_path({}, tmp_path, tmp_path / "checkout") == tmp_path / "checkout" / "logs" / "agent-frolic.log"

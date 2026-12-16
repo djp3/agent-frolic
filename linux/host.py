@@ -1,6 +1,12 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""GTK/VTE window for the shared Textual application core."""
+"""The Linux app's window: GTK around a VTE terminal, with the board (the shared Python core)
+running in it. It is the counterpart of macos/Sources, and does what that does: the window's
+title is the board's, the window closes when the board is quit, and a board that stopped on its
+own says so, where its log is, and how to start it again.
+
+It runs under the system's python3, which GTK's and VTE's bindings are made for, and so imports
+nothing of agent-frolic's: the core is another program, in a Python of its own."""
 from __future__ import annotations
 
 import os
@@ -8,6 +14,10 @@ import signal
 import sys
 from pathlib import Path
 
+# The app's one name. Its desktop entry is the file of this name (GNOME and Wayland look for
+# it), and says it as its StartupWMClass, which docks on X11 match with the window's class.
+APP_ID = "net.djp3.agent-frolic"
+NAME = "agent-frolic"
 STOP_WAIT_S = 2.0
 PTY_FLAGS_DEFAULT = 0
 
@@ -38,10 +48,11 @@ class CoreProcess:
         self.pending = False
         self.stopping = False
         self._stop_scheduled = False
+        self.terminal.connect("child-exited", self._child_exited)
 
     def start(self) -> None:
+        """Start the core, or start it again after it has ended."""
         self.pending = True
-        self.terminal.connect("child-exited", self._child_exited)
         self.terminal.spawn_async(
             self.pty_flags, None, self.command, None, 0, None, None, -1, None,
             self._spawned, None,
@@ -97,6 +108,23 @@ def _paste_key(terminal, event, Gtk, Gdk) -> bool:
     return True
 
 
+def log_path(environ, home: Path, checkout: Path | None) -> Path:
+    """Where the core keeps its log, for the line that says it stopped: as apppaths.py has it."""
+    if checkout is not None:
+        return checkout / "logs" / "agent-frolic.log"
+    state = environ.get("XDG_STATE_HOME", "")
+    return (Path(state) if os.path.isabs(state) else home / ".local" / "state") / NAME / "agent-frolic.log"
+
+
+def stopped_text(status: int, log: Path) -> bytes:
+    """What the terminal says once the core has ended on its own. `status` is as the system
+    gives it: an exit code, or the signal that ended it."""
+    code = os.waitstatus_to_exitcode(status)
+    how = f"exited with code {code}" if code >= 0 else f"was ended by signal {-code}"
+    return (f"\r\n\x1b[31m  agent-frolic-core {how}\x1b[0m\r\n  details: {log}\r\n"
+            "  return starts the board again.\r\n").encode()
+
+
 def _version() -> str:
     for version_file in (Path(__file__).resolve().parent / "VERSION",
                          Path(__file__).resolve().parent.parent / "VERSION"):
@@ -113,35 +141,61 @@ def _show_error(Gtk, parent, error) -> None:
         flags=Gtk.DialogFlags.MODAL,
         message_type=Gtk.MessageType.ERROR,
         buttons=Gtk.ButtonsType.CLOSE,
-        text="Agent Frolic could not start",
+        text="agent-frolic could not start",
     )
     dialog.format_secondary_text(str(error))
     dialog.run()
     dialog.destroy()
 
 
-def run(command: list[str]) -> int:
+def run(command: list[str], log: Path) -> int:
     import gi
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("Vte", "2.91")
-    from gi.repository import GLib, Gdk, Gtk, Vte
+    from gi.repository import GLib
+
+    # Before Gtk loads: the window's name is made from the program's, which is otherwise this
+    # script's file name, and no dock could tie that to the menu entry.
+    GLib.set_prgname(APP_ID)
+    from gi.repository import Gdk, Gtk, Vte
 
     Gtk.init(None)
-    window = Gtk.Window(title="Agent Frolic")
+    Gdk.set_program_class(APP_ID)
+    Gtk.Window.set_default_icon_name(NAME)
+    window = Gtk.Window(title=NAME)
     window.set_default_size(1100, 720)
     terminal = Vte.Terminal()
-    terminal.connect("key-press-event", lambda term, event: _paste_key(term, event, Gtk, Gdk))
     terminal.set_scrollback_lines(10000)
     terminal.set_audible_bell(False)
     window.add(terminal)
-    closing = False
+    closing = stopped = False
 
-    def child_exited(_status):
-        if not closing:
-            window.destroy()
-        Gtk.main_quit()
+    def title_changed(_terminal):
+        window.set_title(terminal.get_window_title() or NAME)
+
+    def key_pressed(_terminal, event):
+        nonlocal stopped
+        if stopped and event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            stopped = False
+            terminal.reset(True, True)
+            core.start()
+            return True
+        return _paste_key(terminal, event, Gtk, Gdk)
+
+    def child_exited(status):
+        nonlocal stopped
+        if closing or status == 0:                     # the window was closed, or q pressed on the board
+            if not closing:
+                window.destroy()
+            Gtk.main_quit()
+            return
+        stopped = True
+        terminal.feed(stopped_text(status, log))
+
+    terminal.connect("window-title-changed", title_changed)
+    terminal.connect("key-press-event", key_pressed)
 
     def spawn_failed(error):
         _show_error(Gtk, window, error)
@@ -172,7 +226,8 @@ def main(argv: list[str] | None = None) -> int:
     command = args or source_command()
     if not command or not command[0]:
         raise SystemExit("agent-frolic: core command is empty")
-    return run(command)
+    checkout = None if args else Path(__file__).resolve().parent.parent
+    return run(command, log_path(os.environ, Path.home(), checkout))
 
 
 if __name__ == "__main__":

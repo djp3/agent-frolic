@@ -1,14 +1,15 @@
 Credits: the artwork in agent-frolic, and where it came from
 =============================================================
 
-This folder goes with the source and with the app (inside it, at
-Contents/Resources/credits). It lists every piece of artwork agent-frolic ships, where
+This folder goes with the source and with the app: inside the Mac app, at
+Contents/Resources/credits, and with the Linux package, at
+/usr/share/doc/agent-frolic/credits. It lists every piece of artwork agent-frolic ships, where
 each came from, and the license it is shared under. The full text of each license named
 here is in this folder.
 
 This is about the artwork only. The code of agent-frolic is under the GNU General Public
-License, version 3 or later: see NOTICE and LICENSE, at the top of the source and, in the
-app, in Contents/Resources.
+License, version 3 or later: see NOTICE and LICENSE, at the top of the source and beside
+this folder in the app (the Linux package names the second "copyright", as Debian does).
 
   Apache-2.0.txt   the Apache License, Version 2.0
   OFL-1.1.txt      the SIL Open Font License, Version 1.1, as the Noto Emoji repository

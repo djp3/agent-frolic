@@ -22,7 +22,6 @@ version=$(tr -d '\r\n' < VERSION)
 dist_dir=${AGENT_FROLIC_DIST_DIR:-$ROOT/dist}
 mkdir -p "$dist_dir"
 deb="$dist_dir/agent-frolic_${version}_amd64.deb"
-[ ! -e "$deb" ] || fail "refusing to overwrite existing package: $deb"
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-frolic-deb.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -36,18 +35,24 @@ AGENT_FROLIC_VERSION="$version" "$core" --selfcheck || fail "the packaged core f
 
 step "Stage Debian package"
 stage="$work/root"
-install -d "$stage/DEBIAN" \
-    "$stage/usr/lib/agent-frolic" \
-    "$stage/usr/share/applications" \
-    "$stage/usr/share/icons/hicolor/1024x1024/apps" \
-    "$stage/usr/share/doc/agent-frolic"
-cp -a "$work/dist/agent-frolic-core" "$stage/usr/lib/agent-frolic/"
-install -m 755 linux/host.py "$stage/usr/lib/agent-frolic/host.py"
-install -m 644 VERSION "$stage/usr/lib/agent-frolic/VERSION"
-install -m 644 linux/agent-frolic.desktop "$stage/usr/share/applications/agent-frolic.desktop"
-install -m 644 resources/icon.png "$stage/usr/share/icons/hicolor/1024x1024/apps/agent-frolic.png"
-install -m 644 LICENSE "$stage/usr/share/doc/agent-frolic/copyright"
-install -m 644 NOTICE "$stage/usr/share/doc/agent-frolic/NOTICE"
+app="$stage/usr/lib/agent-frolic"
+doc="$stage/usr/share/doc/agent-frolic"
+# 512x512 is the largest size the icon theme of Ubuntu 24.04 has a folder for: in one of
+# 1024x1024 the icon would not be looked for. The picture may be larger than its folder says.
+icons="$stage/usr/share/icons/hicolor/512x512/apps"
+install -d "$stage/DEBIAN" "$app" "$doc" "$icons" "$stage/usr/share/applications"
+cp -a "$work/dist/agent-frolic-core" "$app/"
+install -m 755 linux/host.py "$app/host.py"
+install -m 644 VERSION "$app/VERSION"
+install -m 644 linux/net.djp3.agent-frolic.desktop "$stage/usr/share/applications/net.djp3.agent-frolic.desktop"
+install -m 644 resources/icon.png "$icons/agent-frolic.png"
+install -m 644 LICENSE "$doc/copyright"
+install -m 644 NOTICE "$doc/NOTICE"
+# Where the icon's artwork came from, and the licenses it is shared under, which ask that their
+# text go with every copy.
+install -d "$doc/credits"
+install -m 644 credits/*.txt "$doc/credits/"
+scripts/check_credits.sh "$doc/credits"
 sed "s/@VERSION@/$version/g" packaging/debian/control > "$stage/DEBIAN/control"
 
 step "Build and verify Debian package"
