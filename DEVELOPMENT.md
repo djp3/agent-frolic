@@ -120,6 +120,10 @@ is on the page of its **Linux** run, under Artifacts. Install it, and check that
 It is signed with the Developer ID in the keychain, or ad hoc when there is none. A copy built so
 does not update itself: only a release carries the address of the updates.
 
+The window has SwiftTerm draw with Metal, which SwiftTerm calls experimental. When something looks
+wrong, see whether it still does with **View ▸ Draw with Metal** off. After an update of SwiftTerm,
+look at the board both ways, on a Retina screen and on an ordinary one.
+
 ## Dependencies
 
 `requirements.txt` pins what the app uses and `requirements-build.txt` what builds and tests it.
