@@ -286,13 +286,13 @@ class SetupScreen(Screen):
     """The four parts of the setup, and the log or the plain list below them. It only
     lays the parts out and passes the keys on: the words and the work are the app's."""
 
-    AUTO_FOCUS = None                              # nothing holds the keys: the bindings below act
     hints_shown = ""                               # the key hints as last fitted to the window, as plain text
     BINDINGS = [
         Binding("t", "app.token", show=False), Binding("f", "app.forget_token", show=False),
         Binding("a", "app.add", show=False),
         Binding("up", "app.move(-1)", show=False), Binding("down", "app.move(1)", show=False),
         Binding("pageup", "app.page(-1)", show=False), Binding("pagedown", "app.page(1)", show=False),
+        Binding("home", "app.to_end(False)", show=False), Binding("end", "app.to_end(True)", show=False),
         Binding("shift+up", "app.reorder(-1)", show=False), Binding("shift+down", "app.reorder(1)", show=False),
         Binding("left_square_bracket", "app.reorder(-1)", show=False),     # for a terminal that does
         Binding("right_square_bracket", "app.reorder(1)", show=False),     # not pass shift+arrow on
@@ -316,7 +316,10 @@ class SetupScreen(Screen):
         yield Static("─" * 400, classes="rule")
         yield Static(id="agents", classes="part")
         yield Static("─" * 400, classes="rule")
-        with VerticalScroll(id="lower"):
+        # Nothing on this screen may hold the keys, so that the bindings above always act. A pane
+        # that scrolls would: it takes the focus as the screen opens, on a click and on tab, and
+        # then the arrows are its own.
+        with VerticalScroll(id="lower", can_focus=False):
             yield Static(id="log")
         yield Static(fit_hints(SETUP_HINTS, SETUP_LEFT_OUT_FIRST, 9999), id="hints", classes="line")
 
@@ -1234,6 +1237,12 @@ class Frolic(App):
         if self.view == "pulls" and not self.in_dialog():
             lower = self.setup.query_one("#lower", VerticalScroll)
             lower.scroll_to(y=max(0, lower.scroll_y + step * max(1, lower.size.height - 2)), animate=False)
+
+    def action_to_end(self, last: bool) -> None:
+        """The first or the last of the pull requests, while they are shown."""
+        if self.view == "pulls" and not self.in_dialog():
+            lower = self.setup.query_one("#lower", VerticalScroll)
+            lower.scroll_to(y=lower.max_scroll_y if last else 0, animate=False)
 
     def action_toggle(self) -> None:
         repo = None if self.in_dialog() else self.selected()

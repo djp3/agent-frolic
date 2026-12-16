@@ -1290,6 +1290,56 @@ async def test_pull_requests_are_read_at_start_for_the_shown_repositories_and_li
         assert "started" in screen(app)                           # back to the log
 
 
+@pytest.mark.parametrize("first", ["nothing", "a click on the log", "tab"])
+@drive
+async def test_the_arrows_pick_a_repository_however_long_the_log_is(isolated, first):
+    """The log's pane held the keys from the moment the setup opened, or once it was clicked
+    or tabbed to. A log that fills its pane is a row taller than it, so from then on the
+    arrows scrolled that one row and picked nothing."""
+    three_repos()
+    app = main.Frolic()
+    async with app.run_test(size=(140, 40)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        for n in range(60):
+            app.say(f"line {n}")
+        app.setup.draw()
+        await pilot.pause()
+        assert app.setup.query_one("#lower").max_scroll_y > 0      # there is something an arrow could scroll
+        if first == "tab":
+            await pilot.press("tab")
+        elif first != "nothing":
+            await pilot.click("#lower", offset=(5, 2))
+        await pilot.press("down", "down")
+        assert app.selected().name == "djp3/hidden-one"
+        await pilot.press("up", "end", "pagedown")                 # these two are for the pull requests alone
+        assert app.selected().name == "Acme/ledger-api"
+        assert app.setup.focused is None and app.setup.query_one("#lower").scroll_y == 0
+
+
+@drive
+async def test_the_keys_scroll_the_list_of_pull_requests_and_pick_no_repository(isolated):
+    three_repos()
+    FakePulls.open_["djp3/agent-frolic"] = [node(n, f"branch-{n}") for n in range(1, 90)]
+    app = main.Frolic()
+    async with app.run_test(size=(140, 40)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+        lower = app.setup.query_one("#lower")
+
+        async def at(key):
+            await pilot.press(key)
+            await pilot.pause()
+            return lower.scroll_y
+
+        assert [await at("down"), await at("down"), await at("up")] == [1, 2, 1]
+        assert await at("pagedown") == 1 + lower.size.height - 2 and await at("pageup") == 1
+        assert await at("end") == lower.max_scroll_y > 100 and await at("home") == 0
+        assert app.sel == 0
+
+
 @drive
 async def test_a_repository_renamed_on_github_is_one_entry_under_its_new_name(isolated):
     keychain.put(keychain.GITHUB_TOKEN, TOKEN)
