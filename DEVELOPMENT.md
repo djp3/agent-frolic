@@ -90,13 +90,17 @@ is on the page of its **Linux** run, under Artifacts. Install it, and check that
 1. **agent-frolic** is in the applications menu with its icon, and the dock shows the same icon
    for the window.
 2. `t` takes a token, and it is still there after the app is closed and opened again.
-3. `o` opens a pull request in the browser.
+3. `o` opens a pull request in the browser. With the browser closed beforehand, it stays open
+   after the app is quit.
 4. `c` copies an agent's name, which then pastes into another window. Try it on Wayland and on
    X11.
 5. The board is drawn whole: the lines meet, the wheel turns, and nothing is a box where a
    character should be.
-6. `q` closes the window, and so does its close button, and no `agent-frolic-core` is left
-   running.
+6. `q` closes the window, and so does its close button, and some seconds later no
+   `agent-frolic-core` is left running.
+7. Chosen from the menu while it is open, it comes forward, and there is still one window.
+8. The history of a pull request comes up where the pointer rests for two seconds, and does not
+   when the pointer has left the window.
 
 ## Building the Mac app
 
