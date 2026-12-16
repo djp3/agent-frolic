@@ -123,7 +123,7 @@ HOVER_S = 2.0                    # seconds the pointer rests on a pull request b
 TIP_ROWS = 12                    # the most lines of history a tip holds: a longer one leaves out its middle
 TIP_WIDE = 100                   # the most cells a tip's lines take
 TIP_FRAME = 4                    # the cells a tip takes beside its lines: its border and a blank, each side
-ZONE: tzinfo | None = None       # the time zone a history's times are told in: None is this Mac's own
+ZONE: tzinfo | None = None       # the time zone a history's times are told in: None is this computer's own
 X_OWNER, X_STATE, X_WAITS, X_RULE, X_TREE = 1, 18, 33, 51, 53
 # The hints at the foot of the screen, each a key and a word or two for what it does. They
 # are drawn as agent-farm's footer is: the key lit, its words beside it (`hint_text`).
@@ -475,7 +475,7 @@ def history_card(ref: str, title: str, moments: list[Moment], room: int, rows: i
                  zone: tzinfo | None = None) -> Canvas:
     """A pull request's history as its tip holds it (picture.history): the pull request,
     the headings, then a line for each thing that happened: when, by the clock of `zone`
-    (this Mac's, when none is named) as it stood then; what, under the mark that stands
+    (this computer's, when none is named) as it stood then; what, under the mark that stands
     for it on the pull request's row; and what came of it. The last line is how it stands
     now, and `now` is when that is.
 

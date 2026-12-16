@@ -20,11 +20,11 @@ from types import SimpleNamespace
 import pytest
 from textual.widgets import Input
 
+import desktop
 import keychain
 import main
 from githubapi import GitHubError, Team
 from main import open_page as real_open_page       # conftest swaps main.open_page for a stand-in
-from main import copy_text as real_copy_text       # and main.copy_text: no test touches the real clipboard
 from picture import counts
 from repos import RepoStore
 from standins import (AUTHTOKEN, TOKEN, FakeGitHub, FakePulls, FakeTunnel, age, drive, fill, screen, settle,
@@ -34,9 +34,9 @@ from settings import Settings
 from webhook import Delivery, sign
 
 
-def test_setup_help_names_the_platform_secret_store():
-    help_text = "\n".join(main.TOKEN_HELP + main.WEBHOOK_HELP)
-    assert keychain.store_name() in help_text
+def test_the_dialogs_that_ask_for_a_secret_say_where_it_is_kept():
+    assert main.token_help()[0] == "It is checked with GitHub, then kept in your Keychain and nowhere else."
+    assert "ngrok gives this Mac one." in main.webhook_help()[0] and "kept in your Keychain." in main.webhook_help()[-1]
 
 
 @drive
@@ -1568,15 +1568,14 @@ def test_the_self_check_draws_the_setup_without_the_keychain_and_leaves_things_a
     assert (main.os.environ["AGENT_FROLIC_SETTINGS"], main.os.environ["AGENT_FROLIC_REPOS"]) == before
 
 
-def test_once_the_app_starts_https_certificates_are_judged_by_macos(isolated, tmp_path, monkeypatch):
+def test_once_the_app_starts_https_certificates_are_judged_by_the_system(isolated, tmp_path, monkeypatch):
     """Not by the certificate file of the Python it was built with, which a packaged copy
-    names but another Mac may not have: every HTTPS connection, GitHub's and the tunnel
-    check's, goes through urllib's default context, and that must be macOS's."""
+    names but another computer may not have: every HTTPS connection, GitHub's and the tunnel
+    check's, goes through urllib's default context, and that must be the system's."""
     import http.client
     import ssl
 
     import truststore
-    monkeypatch.setattr(main.sys, "platform", "darwin")
     assert not isinstance(http.client.HTTPSConnection("api.github.com")._context, truststore.SSLContext)
     monkeypatch.setattr(main, "log_dir", lambda: tmp_path)
     monkeypatch.setattr(main, "start_log", lambda folder: None)    # no handler left on the root logger
@@ -1585,23 +1584,6 @@ def test_once_the_app_starts_https_certificates_are_judged_by_macos(isolated, tm
     assert main.main() == 0
     assert isinstance(http.client.HTTPSConnection("api.github.com")._context, truststore.SSLContext)
     assert isinstance(ssl.create_default_context(), truststore.SSLContext)
-
-
-def test_linux_keeps_python_system_certificate_trust(isolated, tmp_path, monkeypatch):
-    import http.client
-    import ssl
-
-    import truststore
-    monkeypatch.setattr(main.sys, "platform", "linux")
-    monkeypatch.setattr(main, "log_dir", lambda: tmp_path)
-    monkeypatch.setattr(main, "start_log", lambda folder: None)
-    monkeypatch.setattr(main.Frolic, "run", lambda self, **options: None)
-    monkeypatch.setattr(main.sys, "argv", ["agent-frolic-core"])
-    monkeypatch.setattr(main, "use_macos_trust", lambda: pytest.fail("Linux must not inject macOS trust"))
-
-    assert main.main() == 0
-    assert not isinstance(http.client.HTTPSConnection("api.github.com")._context, truststore.SSLContext)
-    assert not isinstance(ssl.create_default_context(), truststore.SSLContext)
 
 
 def test_starting_the_board_starts_the_log_where_it_has_always_been(isolated, tmp_path, monkeypatch):
@@ -1718,11 +1700,17 @@ def test_textual_reads_the_keys_application_cursor_mode_sends():
         assert ANSI_SEQUENCES_KEYS[sent] == (key,), sent
 
 
-def test_the_self_check_fails_when_https_would_not_be_judged_by_macos(isolated, capsys, monkeypatch):
-    monkeypatch.setattr(main.sys, "platform", "darwin")
-    monkeypatch.setattr(main, "use_macos_trust", lambda: False)
+def test_the_self_check_fails_without_the_store_for_secrets(isolated, monkeypatch):
+    """A packaged copy could lack the library behind it, and would say so only once a token was pasted."""
+    monkeypatch.setattr(desktop.current, "secrets", lambda self: (_ for _ in ()).throw(ImportError("secretstorage")))
+    with pytest.raises(ImportError):
+        main.selfcheck()
+
+
+def test_the_self_check_fails_when_https_would_not_be_judged_by_the_system(isolated, capsys, monkeypatch):
+    monkeypatch.setattr(main, "use_system_trust", lambda: False)
     assert main.selfcheck() == 1
-    assert "self-check FAILED: HTTPS is not judged by macOS's certificate trust" in capsys.readouterr().out
+    assert "self-check FAILED: HTTPS is not judged by what the system trusts" in capsys.readouterr().out
 
 
 def test_version_and_selfcheck_return_without_starting_the_board(isolated, capsys, monkeypatch):
@@ -1764,12 +1752,11 @@ class Opener:
 @pytest.fixture
 def opener(monkeypatch):
     Opener.started, Opener.code, Opener.stopped = [], 0, False
-    monkeypatch.setattr(main, "ON_MAC", True)                 # main's own word for it, not sys.platform:
-    monkeypatch.setattr(main.subprocess, "Popen", Opener)     # nothing else in the test run sees a change
+    monkeypatch.setattr(desktop.subprocess, "Popen", Opener)
     return Opener
 
 
-def test_only_a_github_page_over_https_reaches_the_browser(monkeypatch, opener):
+def test_only_a_github_page_over_https_reaches_the_browser(opener):
     ran = opener.started
     page = "https://github.com/acme/web-console/pull/143"
     real_open_page(page)
@@ -1784,15 +1771,6 @@ def test_only_a_github_page_over_https_reaches_the_browser(monkeypatch, opener):
         with pytest.raises(ValueError):
             real_open_page(address)
     assert len(ran) == 1                                      # none of those reached `open`
-
-    monkeypatch.setattr(main, "ON_MAC", False)                # elsewhere: Python's own way to a browser
-    shown = []
-    monkeypatch.setattr(main.webbrowser, "open", lambda url: shown.append(url) or True)
-    real_open_page(page)
-    assert shown == [page] and len(ran) == 1
-    monkeypatch.setattr(main.webbrowser, "open", lambda url: False)
-    with pytest.raises(OSError):
-        real_open_page(page)
 
 
 def test_a_browser_slow_to_start_is_not_one_that_failed(opener):
@@ -1855,77 +1833,6 @@ def test_an_address_that_only_reads_as_github_is_refused(opener):
     real_open_page("https://github.com/acme/web-console/pull/143#discussion_r1")
     assert [argv for argv, _ in opener.started] == [
         ["/usr/bin/open", "https://github.com/acme/web-console/pull/143#discussion_r1"]]
-
-
-def test_what_is_copied_is_handed_to_pbcopy_by_its_path_and_not_through_a_shell(monkeypatch):
-    ran = []
-    monkeypatch.setattr(main, "ON_MAC", True)
-    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: ran.append((argv, how)))
-    real_copy_text("acme-web-pr-98")
-    (argv, how), = ran
-    assert argv == (["/usr/bin/pbcopy"],)                     # the program by its full path, and no argument
-    assert how["input"] == b"acme-web-pr-98" and "shell" not in how           # the text is its input, never a command
-    assert how["check"] is True and how["timeout"] == main.COPY_WAIT_S        # one that fails or hangs is an error
-    assert how["stdout"] == how["stderr"] == subprocess.DEVNULL
-
-
-def test_linux_copy_uses_wl_copy_in_a_wayland_session(monkeypatch):
-    import shutil
-
-    monkeypatch.setattr(main, "ON_MAC", False)
-    monkeypatch.setattr(main.sys, "platform", "linux")
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/wl-copy" if program == "wl-copy" else None)
-    ran = []
-    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: ran.append((argv, how)))
-
-    real_copy_text("acme-web-pr-98")
-
-    (argv, how), = ran
-    assert argv == (["/usr/bin/wl-copy"],)
-    assert how["input"] == b"acme-web-pr-98" and how["check"] is True
-    assert how["timeout"] == main.COPY_WAIT_S and "shell" not in how
-
-
-def test_linux_copy_uses_xclip_in_an_x11_session(monkeypatch):
-    import shutil
-
-    monkeypatch.setattr(main, "ON_MAC", False)
-    monkeypatch.setattr(main.sys, "platform", "linux")
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(shutil, "which", lambda program: "/usr/bin/xclip" if program == "xclip" else None)
-    ran = []
-    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: ran.append((argv, how)))
-
-    real_copy_text("acme-web-pr-98")
-
-    (argv, how), = ran
-    assert argv == (["/usr/bin/xclip", "-selection", "clipboard"],)
-    assert how["input"] == b"acme-web-pr-98" and how["check"] is True
-
-
-def test_linux_copy_fails_when_no_clipboard_provider_is_available(monkeypatch):
-    import shutil
-
-    monkeypatch.setattr(main, "ON_MAC", False)
-    monkeypatch.setattr(main.sys, "platform", "linux")
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.setattr(shutil, "which", lambda program: None)
-    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: pytest.fail("no provider was found"))
-
-    with pytest.raises(OSError, match="clipboard"):
-        real_copy_text("acme-web-pr-98")
-
-
-def test_off_a_mac_nothing_is_run_and_the_copy_fails_plainly(monkeypatch):
-    monkeypatch.setattr(main, "ON_MAC", False)
-    monkeypatch.setattr(main.sys, "platform", "win32")
-    monkeypatch.setattr(main.subprocess, "run", lambda *argv, **how: pytest.fail("nothing is to be run"))
-    with pytest.raises(OSError):
-        real_copy_text("acme-web-pr-98")
 
 
 # ---- the teams the viewer is on -----------------------------------------------------------

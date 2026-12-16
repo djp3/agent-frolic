@@ -1,48 +1,35 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Secrets go to the Keychain and come back; nothing about them leaks into errors."""
+"""Secrets go to the store for them and come back; nothing about them leaks into errors."""
 import pytest
 
+import desktop
 import keychain
+import mac_desktop
 
 
-def test_macos_explicitly_selects_keychain(monkeypatch):
-    from keyring.backends import macOS
+def test_the_store_is_the_platforms_own_and_is_asked_for_once(monkeypatch):
+    made = []
 
-    chosen = object()
-    monkeypatch.setattr(keychain, "_backend", None)
-    monkeypatch.setattr(keychain.sys, "platform", "darwin")
-    monkeypatch.setattr(macOS, "Keyring", lambda: chosen)
+    class Platform(desktop.Desktop):
+        secret_store = "strongbox"
+        app_log_dir = app_data_dir = open_page = copy = None
 
-    assert keychain.backend() is chosen
-
-
-def test_linux_explicitly_selects_secret_service(monkeypatch):
-    import keyring
-    from keyring.backends import SecretService
-
-    chosen = object()
-    monkeypatch.setattr(keychain, "_backend", None)
-    monkeypatch.setattr(keychain.sys, "platform", "linux")
-    monkeypatch.setattr(SecretService, "Keyring", lambda: chosen)
-    monkeypatch.setattr(keyring, "get_keyring", lambda: pytest.fail("must not use keyring discovery"))
-
-    assert keychain.backend() is chosen
-
-
-def test_unavailable_linux_secret_service_raises_without_fallback(monkeypatch):
-    import keyring
-    from keyring.backends import SecretService
-
-    def unavailable():
-        raise RuntimeError("no Secret Service on this desktop")
+        def secrets(self):
+            made.append(object())
+            return made[-1]
 
     monkeypatch.setattr(keychain, "_backend", None)
-    monkeypatch.setattr(keychain.sys, "platform", "linux")
-    monkeypatch.setattr(SecretService, "Keyring", unavailable)
-    monkeypatch.setattr(keyring, "get_keyring", lambda: pytest.fail("must not discover a plaintext backend"))
+    monkeypatch.setattr(desktop, "current", Platform)
+    assert keychain.backend() is made[0] and keychain.backend() is made[0] and len(made) == 1
+    assert keychain.store_name() == "strongbox"
 
-    with pytest.raises(keychain.KeychainError, match="Secret Service did not give up"):
+
+def test_a_store_that_cannot_be_had_is_said_by_its_name(monkeypatch):
+    """And nothing else is tried in its place."""
+    monkeypatch.setattr(keychain, "_backend", None)
+    monkeypatch.setattr(mac_desktop.MacDesktop, "secrets", lambda self: 1 / 0)
+    with pytest.raises(keychain.KeychainError, match="^the Keychain did not give up github-token: ZeroDivisionError$"):
         keychain.get(keychain.GITHUB_TOKEN)
 
 

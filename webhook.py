@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-The receiving end of GitHub's webhooks: a small HTTP server on this Mac only.
+The receiving end of GitHub's webhooks: a small HTTP server on this computer only.
 
 It listens on 127.0.0.1, so nothing outside the machine can reach it directly; deliveries
 arrive through the ngrok tunnel (tunnel.py), which is the only thing that connects to it

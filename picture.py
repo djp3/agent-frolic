@@ -7,7 +7,7 @@ request. Nothing here touches the screen or the network, so all of it is tested 
 
   • TWO KINDS OF ACTOR. Humans (GitHub logins; the viewer reads as "you") and agents. An
     agent runs under one human, its operator, and is always drawn beneath that human.
-  • WHERE AN AGENT IS, `placed()`. The agent-grange on this Mac reports the team's agents
+  • WHERE AN AGENT IS, `placed()`. The agent-grange on this computer reports the team's agents
     (grange.py), each as three words: who runs it, its name, and what it is doing. Which
     pull request it is on is in its name alone: the repository and the pull request's
     number, "acme-web-pr-98" for pull request 98 of acme/web (`said`). What the pull
@@ -1312,7 +1312,7 @@ def history(picture: Picture, pull: PullRequest) -> list[Moment]:
 
 
 def clock(at: datetime, now: datetime, zone: tzinfo | None = None) -> str:
-    """When something happened, as a history says it, by the clock of `zone`, or of this Mac
+    """When something happened, as a history says it, by the clock of `zone`, or of this computer
     when none is named: the time alone when it was today ("10:05"), with its day when it
     was not ("Nov 30 10:05", "Dec  2 10:05"), and its day and year when it was most of a
     year ago or longer ("Nov 30 2025"): by then the hour says little, and the month alone
@@ -1321,7 +1321,7 @@ def clock(at: datetime, now: datetime, zone: tzinfo | None = None) -> str:
     Each time is told by the clock as it stood at that time, not as it stands now: where
     the clocks change with the season, an hour before they last changed is not what today's
     distance from GitHub's time would make of it. So `at` and `now` are each put on the
-    clock by themselves. (This Mac's time now, as Python gives it, carries today's distance
+    clock by themselves. (This computer's time now, as Python gives it, carries today's distance
     and nothing of the zone's rules: a time put on the clock by that is an hour out
     wherever the clocks have changed since.)"""
     at, now = at.astimezone(zone), now.astimezone(zone)
@@ -1587,7 +1587,7 @@ class Change:
                                   # that has only now come into what is read
 
 
-CLOCKS_APART = timedelta(minutes=2)    # how far this Mac's clock and GitHub's are allowed to disagree
+CLOCKS_APART = timedelta(minutes=2)    # how far this computer's clock and GitHub's are allowed to disagree
 
 
 def changes(before: Picture | None, after: Picture, repo: str) -> list[Change]:

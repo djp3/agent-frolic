@@ -3,7 +3,7 @@
 """
 The ngrok tunnel that GitHub's webhooks arrive through.
 
-GitHub needs a public https address to deliver to, and this Mac sits behind a router. The
+GitHub needs a public https address to deliver to, and this computer sits behind a router. The
 ngrok library (it runs inside this program; there is no separate ngrok to install) opens a
 tunnel from the user's own ngrok domain to the receiver on 127.0.0.1 (webhook.py).
 

@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
 agent-frolic, the real program: the app, its state, and everything that talks to the
-outside (GitHub, the ngrok tunnel, the Keychain, the agent-grange on this Mac). It has two
-screens.
+outside (GitHub, the ngrok tunnel, the store for secrets, the agent-grange on this computer).
+It runs on the Mac and on Linux, and what differs between them is behind desktop.py. It has
+two screens.
 
   • THE BOARD (board.py) is the main screen: who is on which pull request and what each
     one waits on, drawn from what this app has read.
   • THE SETUP (the SetupScreen below) is the plumbing, in four parts: the GitHub token
     (from the authenticated GitHub CLI when available, or pasted, checked with GitHub, kept in
-    the system secret store), the repositories (added by name or address, kept in repos.json, shown or hidden), the webhooks (an ngrok
-    tunnel to a receiver on this Mac, and a webhook on each shown repository you
-    administer), and the agents (whether the agent-grange on this Mac answers, and what
+    the system's own store for secrets), the repositories (added by name or address, kept in
+    repos.json, shown or hidden), the webhooks (an ngrok tunnel to a receiver on this computer, and a webhook on each shown repository you
+    administer), and the agents (whether the agent-grange on this computer answers, and what
     it reports). Below them is a log, or on p the pull requests as a plain list.
 
 The app starts on the setup while there is no token, otherwise on the board. s goes from
@@ -36,7 +37,7 @@ changed may name a team, as it names people, and such a line goes to the log. Un
 are known, a request to a team is held back as nobody's; if they cannot be read, it is
 anyone else's, as if there were no teams.
 
-The team's agents come from the agent-grange on this Mac (grange.py), asked on 127.0.0.1
+The team's agents come from the agent-grange on this computer (grange.py), asked on 127.0.0.1
 alone, from mount to unmount, by a thread of its own: each question is held by the grange
 until its picture changes, so an agent that starts or stops shows within moments. Each
 answer is the whole picture and replaces the last; the board's picture puts each agent on
@@ -67,7 +68,6 @@ import sys
 import tempfile
 import threading
 import time
-import webbrowser
 from collections import deque
 from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
@@ -86,6 +86,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Input, Static
 
+import desktop
 import keychain
 from apppaths import app_version, log_dir
 from board import Board, fit_hints, remember_change
@@ -105,8 +106,8 @@ from webhook import Delivery, Receiver
 
 log = logging.getLogger("agent_frolic")
 NO_TEAMS: Mapping[str, str] = MappingProxyType({})   # the viewer's teams while none are known
-# The terminal's title: the Mac app shows it in its title bar (and so in the Dock, Mission
-# Control and the window switcher), iTerm2 in its tab. After the name and version, a hammer
+# The terminal's title: the app's window shows it in its title bar (and so, on the Mac, in the
+# Dock, Mission Control and the window switcher), iTerm2 in its tab. After the name and version, a hammer
 # for each repository being watched: everyone brings one to a barn raising.
 VERSION = app_version()
 WINDOW_TITLE = f"🐓 agent-frolic v{VERSION}" if VERSION else "🐓 agent-frolic"
@@ -123,9 +124,7 @@ def window_title(watched: int) -> str:
     return f"{WINDOW_TITLE} {HAMMER * watched}" if watched > 0 else WINDOW_TITLE
 
 
-OPEN_WAIT_S = 10.0             # how long `open` is waited on to say whether it could start the browser
 GH_AUTH_WAIT_S = 5.0            # `gh auth token` must not hold setup if it is stuck
-ON_MAC = sys.platform == "darwin"   # where `open` and `pbcopy` provide desktop integration
 
 
 def gh_token() -> str | None:
@@ -152,7 +151,7 @@ class NotOnGitHub(ValueError):
 def open_page(url: str) -> None:
     """Show a page of github.com in the user's browser.
 
-    The address comes out of GitHub's reply, and whatever opens it (`open` on a Mac) would
+    The address comes out of GitHub's reply, and whatever opens it (Desktop.open_page) would
     act on any kind of address it is handed: a file, another program's scheme. So only a
     plain https address on github.com itself is passed on, checked as the very text that
     will be opened: printable ASCII with no spaces and no backslashes (where Python's
@@ -166,67 +165,41 @@ def open_page(url: str) -> None:
         parts = None
     if parts is None or parts.scheme != "https" or parts.netloc.lower() != "github.com":
         raise NotOnGitHub("it is not a page on github.com")
-    if ON_MAC:
-        # By its full path, and as one argument: nothing here goes through a shell.
-        opener = subprocess.Popen(["/usr/bin/open", url], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            code = opener.wait(timeout=OPEN_WAIT_S)
-        except subprocess.TimeoutExpired:
-            return             # still at it: a browser slow to start has not failed, so `open` is
-                               # left to finish, not stopped and reported as a browser that would not start
-        if code:
-            raise subprocess.CalledProcessError(code, "open")
-    elif not webbrowser.open(url):
-        raise OSError("no browser could be started")
+    desktop.current().open_page(url)
 
-COPY_WAIT_S = 5.0              # how long `pbcopy` is given to take what it is handed
+
 RENAME = "/rename "            # before an agent's name, the command that gives a Claude Code session that name:
                                # what C copies, to paste at the agent's prompt
 
 
 def copy_text(text: str) -> None:
-    """Put a line of text on the user's clipboard without passing it through a shell."""
-    if ON_MAC:
-        command = ["/usr/bin/pbcopy"]
-    elif sys.platform == "linux":
-        if os.environ.get("WAYLAND_DISPLAY"):
-            providers = ("wl-copy", "xclip")
-        elif os.environ.get("DISPLAY"):
-            providers = ("xclip", "wl-copy")
-        else:
-            providers = ("wl-copy", "xclip")
-        command = None
-        for provider in providers:
-            executable = shutil.which(provider)
-            if executable:
-                command = [executable] if provider == "wl-copy" else [executable, "-selection", "clipboard"]
-                break
-        if command is None:
-            raise OSError("no clipboard tool found; install wl-clipboard or xclip")
-    else:
-        raise OSError("no clipboard is known here")
-    subprocess.run(command, input=text.encode("ascii"), stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=COPY_WAIT_S, check=True)
+    """Put a line of text on the user's clipboard, for them to paste elsewhere. OSError or
+    subprocess.SubprocessError says it could not be done."""
+    desktop.current().copy(text)
 
 
-TOKEN_HELP = [
-    "If gh is authenticated to github.com, its token is tried automatically at startup.",
-    f"Otherwise paste a token below; it is checked with GitHub and kept in your {keychain.store_name()}.",
-    *(["Linux needs an unlocked Secret Service provider, such as GNOME Keyring."] if sys.platform == "linux" else []),
-    "",
-    "A classic token needs the repo scope.",
-    "A fine-grained token needs, on each repository: Pull requests (read),",
-    "Contents (read), Metadata (read), and Webhooks (read and write) for webhooks.",
-    "A fine-grained token sees the teams of one organization only.",
-]
-WEBHOOK_HELP = [
-    f"GitHub delivers changes to a public address; ngrok gives this {'Mac' if ON_MAC else 'computer'} one.",
-    "Both values are on your ngrok dashboard. A free account has one domain,",
-    "and it looks like your-name.ngrok-free.dev.",
-    "",
-    f"The authtoken is kept in your {keychain.store_name()}. The domain is not a secret.",
-]
+def token_help() -> list[str]:
+    here = desktop.current()
+    return [
+        f"It is checked with GitHub, then kept in your {here.secret_store} and nowhere else.",
+        *([here.secret_store_note] if here.secret_store_note else []),
+        "",
+        "A classic token needs the repo scope.",
+        "A fine-grained token needs, on each repository: Pull requests (read),",
+        "Contents (read), Metadata (read), and Webhooks (read and write) for webhooks.",
+        "A fine-grained token sees the teams of one organization only.",
+    ]
+
+
+def webhook_help() -> list[str]:
+    here = desktop.current()
+    return [
+        f"GitHub delivers to a public address; ngrok gives this {here.computer} one.",
+        "Both values are on your ngrok dashboard. A free account has one domain,",
+        "and it looks like your-name.ngrok-free.dev.",
+        "",
+        f"The authtoken is kept in your {here.secret_store}. The domain is not a secret.",
+    ]
 
 
 # ---- small dialogs ---------------------------------------------------------------------
@@ -391,7 +364,7 @@ class Frolic(App):
     RATION_SLACK = 1e-6           # of a point: a ration this near to enough is enough (sums of fractions)
     SAFETY_POLLS = 6              # a repository GitHub sends webhooks for is read on its timer this many times
                                   # less often than one it does not: every 30 minutes at the usual five
-    ASLEEP_S = 60.0               # the clock ticks every second: this long between two ticks, and the Mac slept
+    ASLEEP_S = 60.0               # the clock ticks every second: this long between two ticks, and the computer slept
     TOGETHER_S = 15.0             # a repository due within this long of a read that is starting goes with it
     OPEN_AGAIN_S = 2.0            # o on the same pull request sooner than this after the last o is the key repeating
     NOTICE_S = 3.0                # how long a word about what the user just did takes the ticker's line,
@@ -418,7 +391,7 @@ class Frolic(App):
     Input:focus {{ border: tall {DIVIDER}; }}
     """
     def __init__(self, ask_grange: bool = True) -> None:
-        """`ask_grange` is whether to ask the agent-grange on this Mac for the team's agents.
+        """`ask_grange` is whether to ask the agent-grange on this computer for the team's agents.
         The build's self-check says no: it starts the app to see that it starts, and is to
         reach nothing while it does."""
         super().__init__()
@@ -508,7 +481,7 @@ class Frolic(App):
         self.ticked_at = 0.0                      # when the clock last ticked
         self.tunnel_checked_at = 0.0              # when the tunnel was last checked to lead back here (or
         self.tunnel_checking = False              # opened); and whether such a check is under way
-        self.reported: tuple[Reported, ...] = ()  # the team's agents, as the agent-grange on this Mac last
+        self.reported: tuple[Reported, ...] = ()  # the team's agents, as the agent-grange on this computer last
                                                   # said: the picture puts each on its pull request
         self.told_for: tuple | None = None        # what `agents_told` last worked from, and what it made of it:
         self.here = 0                             # how many agents are on the pull requests shown,
@@ -546,7 +519,7 @@ class Frolic(App):
         if not keychain.has(keychain.GITHUB_TOKEN):    # nothing to draw from yet: begin at the setup
             self.push_screen("setup")
         loop = asyncio.get_running_loop()
-        for sig in (signal.SIGTERM, signal.SIGHUP):    # the Mac app stops the board this way: leave cleanly
+        for sig in (signal.SIGTERM, signal.SIGHUP):    # the app's window stops the board so: leave cleanly
             try:
                 loop.add_signal_handler(sig, self.exit)
             except (NotImplementedError, RuntimeError, ValueError):
@@ -564,7 +537,7 @@ class Frolic(App):
         at the pace of the poll, another try at the viewer's teams while a read of them has
         failed and none are known), another try at checking a stored token GitHub could not
         be reached for, and the ages ("3s ago") move on. A tick that comes long after the
-        one before says the Mac slept (ASLEEP_S)."""
+        one before says the computer slept (ASLEEP_S)."""
         now = time.time()
         slept, self.ticked_at = bool(self.ticked_at) and now - self.ticked_at > self.ASLEEP_S, now
         if self.token_state == "ok":
@@ -572,13 +545,14 @@ class Frolic(App):
             due = [repo for repo in shown if self.due(repo, now)]
             missed = []
             if slept:
-                # While the Mac slept, what GitHub sent reached nobody, and GitHub does not send
+                # While the computer slept, what GitHub sent reached nobody, and GitHub does not send
                 # it again. A repository that relies on its webhook is read now, not when its
                 # slow timer says. (The others are overdue by now, or soon will be.)
                 missed = [repo for repo in shown
                           if repo not in due and repo.name.lower() not in self.fetching and self.covered(repo)]
                 if missed:
-                    self.say("the Mac was asleep: reading again the repositories GitHub sends webhooks for")
+                    self.say(f"the {desktop.current().computer} was asleep: reading again the repositories "
+                             "GitHub sends webhooks for")
             if due or missed:
                 # One worker reads its repositories one after another, with one look in the
                 # Keychain, so the timers of those read together run out moments apart. What
@@ -679,9 +653,9 @@ class Frolic(App):
         if self.watch is not None:
             self.watch.stop()             # a question the grange is holding is given up, not waited for
 
-    # ---- the team's agents, from the agent-grange on this Mac ------------------------------
+    # ---- the team's agents, from the agent-grange on this computer ------------------------------
     def start_grange(self) -> None:
-        """Begin asking the agent-grange on this Mac for the team's agents, and go on asking
+        """Begin asking the agent-grange on this computer for the team's agents, and go on asking
         for as long as the app runs (grange.Watch). On a Mac with no grange nothing answers,
         the setup says so, and the board is of people and teams alone."""
         self.watch = Watch(Grange(self.settings.grange_port),
@@ -706,7 +680,7 @@ class Frolic(App):
         """The grange did not answer, or refused. It is said once, not at every try. What it
         last reported stays on the board for a while yet: a grange being restarted is back
         within a minute. That minute is the watch's to keep (grange.Watch), from its first
-        failure, on a clock that stands still while the Mac sleeps; when it is over the
+        failure, on a clock that stands still while the computer sleeps; when it is over the
         watch says so, and `forget_agents` lets the report go. Finding no grange when none
         has ever answered is how things are on a Mac without one, and is no trouble; nor
         is finding something else on its port, which the watch then asks less and less
@@ -883,7 +857,7 @@ class Frolic(App):
     def action_token(self) -> None:
         if self.in_dialog():
             return
-        self.push_screen(Ask("Paste a GitHub token", TOKEN_HELP,
+        self.push_screen(Ask("Paste a GitHub token", token_help(),
                              [Field("token", "token", secret=True, placeholder="ghp_… or github_pat_…")],
                              lambda v: None if v["token"] else "Paste the token, or press esc."),
                          self.token_entered)
@@ -1123,8 +1097,8 @@ class Frolic(App):
             self.draw()
 
         self.push_screen(Confirm("Forget the GitHub token?",
-                                 f"It is removed from your {keychain.store_name()}. Webhooks already on GitHub stay there."),
-                         answered)
+                                 f"It is removed from your {keychain.store_name()}. "
+                                 "Webhooks already on GitHub stay there."), answered)
 
     def forget_what_was_read(self) -> None:
         """With the token gone, what it read goes too, and the tunnel closes: nothing on
@@ -1359,9 +1333,9 @@ class Frolic(App):
             self.settings.save()
             self.start_webhooks()
 
-        self.push_screen(Ask("Set up webhooks", WEBHOOK_HELP, [
-            Field("authtoken", "ngrok authtoken" + (f" (leave empty to keep the one in your {keychain.store_name()})" if stored else ""),
-                  secret=True),
+        keep = f" (leave empty to keep the one in your {keychain.store_name()})" if stored else ""
+        self.push_screen(Ask("Set up webhooks", webhook_help(), [
+            Field("authtoken", "ngrok authtoken" + keep, secret=True),
             Field("domain", "ngrok domain", value=self.settings.ngrok_domain,
                   placeholder="your-name.ngrok-free.dev")], check), entered)
 
@@ -1398,12 +1372,14 @@ class Frolic(App):
                 authtoken = keychain.get(keychain.NGROK_AUTHTOKEN)
             except keychain.KeychainError as e:
                 self.later(self.set_authtoken_mask, "unreadable")
-                return self.later(self.webhooks_changed, run, "failed", f"The {keychain.store_name()} could not be read: {e}")
+                return self.later(self.webhooks_changed, run, "failed",
+                                  f"The {keychain.store_name()} could not be read: {e}")
             self.later(self.set_authtoken_mask, (keychain.mask(authtoken) or "stored") if authtoken else "missing")
             try:
                 secret = keychain.webhook_secret()
             except keychain.KeychainError as e:
-                return self.later(self.webhooks_changed, run, "failed", f"The {keychain.store_name()} could not be read: {e}")
+                return self.later(self.webhooks_changed, run, "failed",
+                                  f"The {keychain.store_name()} could not be read: {e}")
             domain = self.settings.ngrok_domain
             if not authtoken or not domain:
                 return self.later(self.webhooks_changed, run, "off", "")
@@ -1830,7 +1806,7 @@ class Frolic(App):
 
         self.push_screen(Confirm("Turn webhooks off?",
                                  "The tunnel closes and the webhooks this app made on GitHub are deleted. "
-                                 f"The ngrok authtoken stays in your {keychain.store_name()}"), answered)
+                                 f"The ngrok authtoken stays in your {keychain.store_name()}."), answered)
 
     # ---- the pull requests -------------------------------------------------------------
     def update_pulls(self, names: list[str], why: str) -> None:
@@ -2234,14 +2210,14 @@ class Frolic(App):
         return out
 
     def agents_text(self) -> Text:
-        """The agent-grange on this Mac: whether it answers, and what it reports."""
+        """The agent-grange on this computer: whether it answers, and what it reports."""
         out = Text("4  Agents", style=f"bold {INK}")
         out.append("\n   grange    ", style=MUTED)
         port = self.settings.grange_port
         if self.grange_state == "off":
             return out.append("not asked in this run", style=INK2)
         if self.grange_state == "asking":
-            return out.append(f"asking the agent-grange on this Mac (port {port})…", style=INK2)
+            return out.append(f"asking the agent-grange on {desktop.here()} (port {port})…", style=INK2)
         reading, wrong = self.grange_reading, self.grange_wrong
         # What the grange says of itself is from outside and may be long: each line here is
         # cut to the one row it has, as a pull request's title is. The log has it whole.
@@ -2252,12 +2228,12 @@ class Frolic(App):
             out.append("✓ ", style=GOOD).append(said, style=INK)
             out.append(cut(f" as {reading.grange}", max(0, room - len(said))) if reading.grange else "", style=INK2)
         elif wrong.kind == "down" and not self.grange_ever:   # as on any Mac without one: no trouble
-            out.append(f"none is running on this Mac (port {port})", style=INK2)
+            out.append(f"none is running on {desktop.here()} (port {port})", style=INK2)
             return out.append("   agent-grange brings your team's agents onto the board", style=MUTED)
         elif wrong.kind == "trouble" and not self.grange_ever:
             # Nothing has answered as a grange since the app began: more likely something else
             # listens on its port than a grange in trouble. Said, and not as an alarm.
-            said = f"nothing on port {port} of this Mac answers as an agent-grange"
+            said = f"nothing on port {port} of {desktop.here()} answers as an agent-grange"
             out.append(said, style=INK2)
             return out.append(cut(f"   {wrong.said}", max(0, room - len(said))), style=MUTED)
         elif wrong.kind == "stale":
@@ -2399,7 +2375,7 @@ def age(at: float) -> str:
 
 
 class _NoSecrets:
-    """An empty stand-in for the Keychain, for the self-check: it holds nothing and keeps nothing."""
+    """An empty stand-in for the store secrets are kept in, for the self-check: it holds nothing and keeps nothing."""
 
     def get_password(self, service: str, name: str) -> None:
         return None
@@ -2411,11 +2387,13 @@ class _NoSecrets:
         raise RuntimeError("the self-check stores nothing")
 
 
-def use_macos_trust() -> bool:
-    """Have macOS judge HTTPS certificates using its system trust store. On other
-    platforms Python's normal certificate trust remains in place."""
-    if sys.platform != "darwin":
-        return False
+def use_system_trust() -> bool:
+    """Have every HTTPS certificate this process meets (GitHub's API, the tunnel's
+    reachability check, anything added later) judged by what the system trusts, instead of
+    by Python's default: the certificate file of the OpenSSL it was built with, whose path a
+    packaged copy carries but whose file another computer may not have. On the Mac macOS
+    judges them, the way it does for Safari; on Linux the system's own certificate file is
+    looked for where each distribution keeps it. Returns whether it is in use."""
     import ssl
 
     import truststore
@@ -2424,19 +2402,18 @@ def use_macos_trust() -> bool:
 
 
 def selfcheck() -> int:
-    """For the build (scripts/build_app.sh): prove this copy of the app is whole, and say so.
+    """For the builds (scripts/build_app.sh and its like): prove this copy of the app is whole, and say so.
 
-    It loads the parts a packaged copy could be missing (ngrok's library, the Keychain
-    backend, macOS's certificate trust), then starts the app without a screen, with an
-    empty stand-in for the Keychain and empty settings in a temporary folder, and told not
+    It loads the parts a packaged copy could be missing (ngrok's library, the library behind
+    the store for secrets, the system's certificate trust), then starts the app without a
+    screen, with an empty stand-in for that store and empty settings in a temporary folder, and told not
     to ask the agent-grange. So it reads no secret, and talks to nobody: with no token
-    there is nothing to ask GitHub, and whatever listens on the grange's port on the Mac
-    that builds is left alone. Returns 0 when the setup screen drew and HTTPS is judged by
-    macOS."""
+    there is nothing to ask GitHub, and whatever listens on the grange's port on the
+    computer that builds is left alone. Returns 0 when the setup screen drew and HTTPS is
+    judged by what the system trusts."""
     import ngrok                                               # noqa: F401  only that it loads
-    if sys.platform == "darwin":
-        from keyring.backends import macOS                     # noqa: F401
-    trusted = sys.platform != "darwin" or use_macos_trust()
+    desktop.current().secrets()                                # loaded, and asked for nothing
+    trusted = use_system_trust()
 
     async def look() -> bool:
         app = Frolic(ask_grange=False)
@@ -2462,7 +2439,7 @@ def selfcheck() -> int:
             else:
                 os.environ[name] = value
     trouble = "; ".join(why for ok, why in ((drew, "the setup screen did not draw"),
-                                            (trusted, "HTTPS is not judged by macOS's certificate trust")) if not ok)
+                                            (trusted, "HTTPS is not judged by what the system trusts")) if not ok)
     print(f"agent-frolic {app_version() or '(no version)'}: "
           + (f"self-check FAILED: {trouble}" if trouble else "self-check passed"))
     return 1 if trouble else 0
@@ -2471,12 +2448,11 @@ def selfcheck() -> int:
 def main() -> int:
     """Run the board. `--version` prints the version and `--selfcheck` checks a packaged
     copy; both return without starting it. The return value is the exit code: not zero
-    after a crash, so the Mac app knows to say so instead of closing."""
+    after a crash, so the window around the board knows to say so instead of closing."""
     if "--version" in sys.argv[1:]:
         print(app_version() or "(no version)")
         return 0
-    if sys.platform == "darwin":
-        use_macos_trust()                    # before anything connects anywhere
+    use_system_trust()                   # before anything connects anywhere
     if "--selfcheck" in sys.argv[1:]:
         return selfcheck()
     start_log(log_dir())
