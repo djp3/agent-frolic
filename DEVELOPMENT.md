@@ -9,7 +9,7 @@ built and released.
 | path | what it is |
 |------|------------|
 | `main.py` | the app: its state, the setup screen, and everything that talks to the outside |
-| `board.py`, `canvas.py`, `theme.py` | the board, and how it is drawn |
+| `board.py`, `canvas.py`, `rows.py`, `theme.py` | the board, and how it is drawn: whole, but sent to the screen only where it changed |
 | `picture.py`, `standing.py` | what the board draws, worked out from what was read: who must act, the stacks, the agents |
 | `githubapi.py`, `pulls.py` | GitHub: its API, and the pull requests read from it |
 | `webhook.py`, `tunnel.py` | GitHub's webhooks: the receiver on this computer, and the ngrok tunnel that leads to it |

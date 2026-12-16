@@ -102,6 +102,7 @@ from picture import (AGE_BAR, AGE_FIGURE, CHECK_MARK, CHECK_SAID, QUIET, SPIN, A
                      age_reach, age_said, line_agents, look, mark, mark_of, move_words, needs_effort, on_none,
                      progress, quiet, review_cell, reviewers, reviewing, said_of, silence, tree)
 from pulls import PullRequest, span
+from rows import Rows
 from theme import (AGE, AXIS, CRIT, DIVIDER, GOOD, INK, INK2, KEY, LIGHT_AT_WORK, MUTED, PLANE, RAISED, SURFACE,
                    WAITING, WARN, darker)
 
@@ -603,7 +604,7 @@ def age_cells(seconds: float | None, room: int) -> Segments:
     return time_cells(thin_bar(age_reach(seconds)) if bar else None, age_said(seconds))
 
 
-class ListBar(Static):
+class ListBar(Rows):
     """The list's scroll bar. The thumb is dragged from wherever it was taken hold of; a
     press on the track beside it brings the middle of the thumb there first. Not named
     ScrollBar: Textual's styles pick widgets by class name, and its own scroll bar is
@@ -715,18 +716,18 @@ class Board(Screen):
         self.tip_box: tuple | None = None         # where the tip stands and its size, as last set
 
     def compose(self):
-        yield Static(id="tabs")
-        yield Static(id="toprule")
-        yield Static(id="strip")
-        yield Static(id="striprule")
-        yield Static(id="head")
+        yield Rows(id="tabs")
+        yield Rows(id="toprule")
+        yield Rows(id="strip")
+        yield Rows(id="striprule")
+        yield Rows(id="head")
         with Horizontal(id="maprow"):
-            yield Static(id="map")
+            yield Rows(id="map")
             yield ListBar(id="scroll")           # in the window's last column, beside the list
         with Horizontal(id="band"):
-            yield Static(id="effort", classes="pane")
-            yield Static(id="drawer", classes="pane")
-        yield Static(id="events")
+            yield Rows(id="effort", classes="pane")
+            yield Rows(id="drawer", classes="pane")
+        yield Rows(id="events")
         yield Static(hint_line(9999), id="boardhints")             # drawn to the width (draw)
         yield Static(id="menu")
         yield Static(id="tip")
@@ -762,7 +763,7 @@ class Board(Screen):
         self.drawer_w = 66 if self.size.width >= 140 else max(30, self.size.width * 2 // 5)
         if self.drawer_open:
             try:
-                self.query_one("#drawer", Static).styles.width = self.drawer_w
+                self.query_one("#drawer", Rows).styles.width = self.drawer_w
             except NoMatches:
                 return
 
@@ -864,14 +865,14 @@ class Board(Screen):
             return
         try:
             self.look()
-            self.query_one("#tabs", Static).update(self.top_line())
-            self.query_one("#strip", Static).update(self.strip())      # sets where the card lines stand
-            self.query_one("#toprule", Static).update(self.card_rule("#toprule", "┬"))
-            self.query_one("#striprule", Static).update(self.card_rule("#striprule", "┴", X_RULE))
+            self.query_one("#tabs", Rows).update(self.top_line())
+            self.query_one("#strip", Rows).update(self.strip())      # sets where the card lines stand
+            self.query_one("#toprule", Rows).update(self.card_rule("#toprule", "┬"))
+            self.query_one("#striprule", Rows).update(self.card_rule("#striprule", "┴", X_RULE))
             self.list_parts()
-            self.query_one("#effort", Static).update(self.effort())
-            self.query_one("#drawer", Static).update(self.drawer())
-            self.query_one("#events", Static).update(self.ticker())
+            self.query_one("#effort", Rows).update(self.effort())
+            self.query_one("#drawer", Rows).update(self.drawer())
+            self.query_one("#events", Rows).update(self.ticker())
             self.draw_tip()                                        # after the list and what needs effort: it
                                                                    # reads what they drew on each row
             hints = self.query_one("#boardhints", Static)
@@ -885,9 +886,9 @@ class Board(Screen):
             return
 
     def list_parts(self) -> None:
-        self.query_one("#map", Static).update(self.map())          # sets what the header reports
-        self.query_one("#scroll", Static).update(self.scroll_bar())
-        self.query_one("#head", Static).update(self.head())
+        self.query_one("#map", Rows).update(self.map())          # sets what the header reports
+        self.query_one("#scroll", Rows).update(self.scroll_bar())
+        self.query_one("#head", Rows).update(self.head())
 
     def draw_list(self) -> None:
         """Only what scrolling changes: the list, its bar, and the header that says which
@@ -929,7 +930,7 @@ class Board(Screen):
         every card when everyone is in focus; one human's whole card for that human with
         their agents; only the name for the human alone, and for one who has no agents;
         only its own line for one agent."""
-        strip = self.query_one("#strip", Static)
+        strip = self.query_one("#strip", Rows)
         width = max(40, strip.size.width or self.size.width - 2)
         people = humans(self.pic)
         keep = self.focus.human if self.focus.kind != "all" else ""
@@ -998,7 +999,7 @@ class Board(Screen):
     def card_rule(self, widget: str, joint: str, column_rule: int | None = None) -> Text:
         """A line above or below the cards. The lines between the humans meet it, and below
         the cards the rule between the list's two columns starts from it."""
-        box = self.query_one(widget, Static).size
+        box = self.query_one(widget, Rows).size
         width = max(40, box.width or self.size.width - 2)
         marks = {x: joint for x in self.card_lines}
         if column_rule is not None:
@@ -1038,7 +1039,7 @@ class Board(Screen):
         return ""
 
     def map(self) -> Text:
-        box = self.query_one("#map", Static).size
+        box = self.query_one("#map", Rows).size
         width = max(70, box.width or self.size.width - 2)
         height = max(1, box.height)        # the rows really there: the page keys, End and the bar
                                            # all count by it, so in the smallest window too
@@ -1444,7 +1445,7 @@ class Board(Screen):
 
     def head(self) -> Text:
         """The column headings: column 1 (owner, state, waits on), the rule, column 2."""
-        box = self.query_one("#head", Static).size
+        box = self.query_one("#head", Rows).size
         width = max(70, box.width or self.size.width - 2)
         x_review, x_ci, x_prog, names, _ = cols = columns(width)
         end = title_end(cols)                                  # where column 2's own heading must stop
@@ -1482,7 +1483,7 @@ class Board(Screen):
 
     def effort(self) -> Text:
         """What needs effort to get things moving, most urgent first."""
-        box = self.query_one("#effort", Static).content_size
+        box = self.query_one("#effort", Rows).content_size
         width = min(110, max(30, box.width or 70))
         height = max(3, box.height or BAND - 2)
         canvas = Canvas(width, height)
@@ -1706,7 +1707,7 @@ class Board(Screen):
             return line
         mark = Text("✗ ", style=CRIT).append(amiss, style=INK2) if amiss else Text(tied, style=MUTED)
         try:
-            width = self.query_one("#events", Static).size.width
+            width = self.query_one("#events", Rows).size.width
         except NoMatches:
             width = 0
         room = width - mark.cell_len - 3
@@ -1870,7 +1871,7 @@ class Board(Screen):
     def action_drawer(self) -> None:
         """Fold the drawer away; the list takes its room."""
         self.drawer_open = not self.drawer_open
-        drawer = self.query_one("#drawer", Static)
+        drawer = self.query_one("#drawer", Rows)
         drawer.styles.display = "block" if self.drawer_open else "none"
         if self.drawer_open:
             drawer.styles.width = self.drawer_w
