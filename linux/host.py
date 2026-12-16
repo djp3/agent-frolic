@@ -18,7 +18,10 @@ from pathlib import Path
 # it), and says it as its StartupWMClass, which docks on X11 match with the window's class.
 APP_ID = "net.djp3.agent-frolic"
 NAME = "agent-frolic"
-STOP_WAIT_S = 2.0
+# How long a board that was asked to end may take before it is made to. It closes its tunnel,
+# over the network, and then gives its background jobs main.QUIT_GRACE_S. Cut short, it could
+# leave the tunnel open at ngrok, which lets an account have one, and the next start would fail.
+STOP_WAIT_S = 10.0
 PTY_FLAGS_DEFAULT = 0
 
 
@@ -237,6 +240,7 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
         if core.pid is None and not core.pending:
             app.quit()
         else:
+            window.hide()                              # at once: the board ends out of sight
             core.stop()
         return True
 

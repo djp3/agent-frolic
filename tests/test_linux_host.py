@@ -9,6 +9,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 import linux.host as host
+import main
 from linux_desktop import LinuxDesktop
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,7 +153,7 @@ class Window:
     icon = None
 
     def __init__(self, application, title):
-        self.title, self.handlers, self.presented = title, {}, 0
+        self.title, self.handlers, self.presented, self.on_screen = title, {}, 0, False
 
     def set_title(self, title):
         self.title = title
@@ -162,9 +163,15 @@ class Window:
 
     def present(self):
         self.presented += 1
+        self.on_screen = True
+
+    def show_all(self):
+        self.on_screen = True
+
+    def hide(self):
+        self.on_screen = False
 
     set_default_size = add = lambda self, *args: None
-    show_all = lambda self: None                                                          # noqa: E731
 
     @staticmethod
     def set_default_icon_name(name):
@@ -284,6 +291,17 @@ def test_a_window_with_a_stopped_board_can_be_closed(opened):
     assert opened.quits == [True]
 
 
+def test_the_window_goes_as_it_is_closed_and_the_board_has_the_time_it_takes_to_end(opened):
+    """It had two seconds, and gives its background jobs three alone, after its tunnel is closed:
+    made to end before that, it could leave the tunnel open."""
+    assert opened.window.on_screen
+    opened.close()
+    assert not opened.window.on_screen and opened.signals == [signal.SIGTERM] and opened.quits == []
+    opened.ends(0)
+    assert opened.quits == [True]
+    assert host.STOP_WAIT_S >= main.QUIT_GRACE_S + 5
+
+
 def test_starting_the_app_again_brings_its_window_forward(opened):
     """A second copy ran beside the first, and each saved the list of repositories whole from its
     own memory: one undid what the other had done."""
@@ -299,7 +317,7 @@ def test_the_app_started_while_its_window_is_closing_opens_again_once_the_board_
     opened.start()
     assert opened.signals == [signal.SIGTERM] and opened.terminal.spawn is None and opened.quits == []
     opened.ends(0)
-    assert opened.quits == [] and opened.terminal.spawn[2] == ["core"] and opened.window.presented == 1
+    assert opened.quits == [] and opened.terminal.spawn[2] == ["core"] and opened.window.on_screen
     opened.close()                                             # and that one closes as any other
     opened.ends(0)
     assert opened.signals == [signal.SIGTERM] * 2 and opened.quits == [True]

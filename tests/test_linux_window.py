@@ -17,8 +17,9 @@ pytestmark = [
 ]
 
 
-def on_a_screen(tmp_path, core: str, then: str) -> subprocess.CompletedProcess:
-    """Open the window around a made-up core, then run some shell with $HOST its process. The
+def on_a_screen(tmp_path, core: str, then: str, opened: bool = True) -> subprocess.CompletedProcess:
+    """Open the window around a made-up core, then run some shell with $HOST its process
+    (or have the shell open it, when not `opened`). The
     screen and the session bus, on which a second start finds the first, are the test's own."""
     program = tmp_path / "core"
     program.write_text(f"#!/bin/sh\n{core}\n")
@@ -26,7 +27,7 @@ def on_a_screen(tmp_path, core: str, then: str) -> subprocess.CompletedProcess:
     script = tmp_path / "script"
     script.write_text(f'''export GDK_BACKEND=x11
 start() {{ /usr/bin/python3 "{ROOT}/linux/host.py" "{program}"; }}
-start & HOST=$!
+{'start & HOST=$!' if opened else ''}
 {then}
 ''')
     return subprocess.run(["xvfb-run", "-a", "dbus-run-session", "--", "bash", str(script)], capture_output=True,
@@ -60,3 +61,42 @@ timeout 20 bash -c "$(declare -f start); start"; echo "the second ended with $?"
 sleep 1; kill -0 $HOST && echo "the first is open"; pkill -P $HOST; kill $HOST""")
     assert "the second ended with 0" in done.stdout and "the first is open" in done.stdout, done.stderr
     assert (tmp_path / "starts").read_text() == "started\n"
+
+
+
+# Runs the window in this process, so as to reach it: its close button is pressed once the board
+# has made the file that says it is ready.
+CLOSED_BY_ITS_BUTTON = """
+import sys
+from pathlib import Path
+root, core, ready = sys.argv[1:]
+sys.path.insert(0, root)
+import linux.host as host
+from gi.repository import Gio, GLib
+
+def press():
+    if not Path(ready).exists():
+        return True
+    window, = Gio.Application.get_default().get_windows()
+    window.close()
+    GLib.timeout_add(500, lambda: print("on screen:", window.get_visible(), flush=True))
+    return False
+
+GLib.timeout_add(100, press)
+sys.exit(host.run([core], Path("/nowhere"), one_copy=False))
+"""
+
+
+def test_closing_the_window_lets_the_board_take_its_time_to_end(tmp_path):
+    """This board takes four seconds. It had two, and was made to end in the middle."""
+    board = f"""trap 'sleep 4; echo "by itself" > "{tmp_path}/ended"; exit 0' TERM
+touch "{tmp_path}/ready"
+while :; do sleep 0.1; done"""
+    (tmp_path / "driver.py").write_text(CLOSED_BY_ITS_BUTTON)
+    done = on_a_screen(tmp_path, board, f"""
+/usr/bin/python3 "{tmp_path}/driver.py" "{ROOT}" "{tmp_path}/core" "{tmp_path}/ready"
+echo "it ended with $?"
+""",
+                       opened=False)
+    assert "on screen: False" in done.stdout and "it ended with 0" in done.stdout, done.stderr
+    assert (tmp_path / "ended").read_text() == "by itself\n"
