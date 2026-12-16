@@ -70,8 +70,10 @@ def test_the_platform_modules_import_nothing_of_agent_frolics_but_the_interface(
 def test_the_packaged_app_loads_and_keeps_its_files_where_the_platform_says(tmp_path, platform, logs, data):
     """The settings and the list of repositories ask where they go while they are being loaded,
     and only in the packaged app (sys.frozen), which no other test runs as: a process of its own
-    pretends to be one, on each platform in turn."""
-    code = (f"import asyncio, subprocess, textual, textual.app, sys; sys.platform = {platform!r}; sys.frozen = True\n"
+    pretends to be one, on each platform in turn. What looks at the platform as it is loaded, to
+    use a part of Python only that system has, is loaded before."""
+    code = ("import asyncio, subprocess, textual, textual.app, urllib.request, sys\n"
+            f"sys.platform = {platform!r}; sys.frozen = True\n"
             "import apppaths, settings, repos, main\n"
             "print(apppaths.log_dir()); print(settings.Settings.path().parent); print(repos.RepoStore().path.parent)\n")
     env = {"HOME": str(tmp_path), "PATH": os.defpath}

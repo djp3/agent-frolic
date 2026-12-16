@@ -9,6 +9,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,8 @@ PUBLIC_KEY = ROOT / "scripts" / "sparkle_public_key.sh"
 SEED = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
 ITS_PUBLIC = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
 
-needs_swift = pytest.mark.skipif(shutil.which("swift") is None, reason="needs the Swift toolchain, as a build does")
+needs_swift = pytest.mark.skipif(sys.platform != "darwin" or shutil.which("swift") is None,     # Swift alone is not
+                                 reason="needs Swift with Apple's CryptoKit, as a release does")    # enough
 
 
 def info_plist() -> dict:
