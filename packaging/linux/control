@@ -1,0 +1,11 @@
+Package: agent-frolic
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Don Patterson
+Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-vte-2.91
+Recommends: gnome-keyring
+Description: pull-request review board for agent teams
+ Agent Frolic is a terminal interface for tracking GitHub pull requests,
+ reviews, checks and agent activity in a graphical Linux desktop window.

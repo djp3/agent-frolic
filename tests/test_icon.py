@@ -6,9 +6,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS icon tools are required")
 
 ROOT = Path(__file__).resolve().parent.parent
 MAKE = ROOT / "scripts" / "make_icon.sh"

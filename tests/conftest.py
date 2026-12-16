@@ -56,6 +56,8 @@ def stand_ins(monkeypatch):
     FakePulls.asked_alone, FakePulls.alone_costs, FakePulls.alone_broken, FakePulls.more = [], {}, {}, {}
     monkeypatch.setattr(main, "fetch_pulls", FakePulls.fetch)
     monkeypatch.setattr(main, "fetch_pull", FakePulls.fetch_one)
+    which = main.shutil.which
+    monkeypatch.setattr(main.shutil, "which", lambda command: None if command == "gh" else which(command))
     monkeypatch.setattr(main, "GitHub", FakeGitHub)
     monkeypatch.setattr(main, "Tunnel", FakeTunnel)
     monkeypatch.setattr(main, "wait_reachable", lambda url, nonce, **how: True)

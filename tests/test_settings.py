@@ -8,6 +8,12 @@ from repos import RepoStore
 from settings import Settings
 
 
+def test_settings_path_uses_its_environment_override(tmp_path, monkeypatch):
+    path = tmp_path / "other-settings.json"
+    monkeypatch.setenv("AGENT_FROLIC_SETTINGS", str(path))
+    assert Settings.path() == path
+
+
 def test_defaults_when_there_is_no_file():
     s = Settings.load()
     assert (s.webhooks, s.ngrok_domain, s.poll_minutes) == (False, "", 5)

@@ -283,16 +283,16 @@ def test_every_mach_o_header_is_recognized_and_nothing_else(tmp_path):
         assert check_min_macos.minimums(written(tmp_path, whole, name)) == (False, []), name
 
 
-LS = max(check_min_macos.minimums(Path("/bin/ls"))[1], key=check_min_macos.version)     # what a real program records
+LS = "27.0"                    # the minimum recorded in the synthetic Mach-O below
 
 
 def _bundle(tmp_path, declared):
-    """A bundle whose executable is a real program, /bin/ls, declaring this minimum."""
+    """A bundle with a synthetic arm64 Mach-O executable, independent of host OS."""
     app = tmp_path / "x.app"
     (app / "Contents" / "MacOS").mkdir(parents=True)
     info = {"LSMinimumSystemVersion": declared, "CFBundleExecutable": "ls"}
     (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
-    shutil.copy("/bin/ls", app / "Contents" / "MacOS" / "ls")              # a real Mach-O
+    (app / "Contents" / "MacOS" / "ls").write_bytes(thin(build_version(LS)))
     (app / "Contents" / "MacOS" / "notes.txt").write_text("not a binary")
     return app
 

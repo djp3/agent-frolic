@@ -8,11 +8,14 @@ test_release_scripts.py)."""
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from sparkle_standins import ANOTHER_KEY, GENERATE_KEYS, PUBLIC_HALF, THE_APPS_KEY, shim
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS Keychain tooling is required")
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check_sparkle_key.sh"
