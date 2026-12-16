@@ -87,7 +87,7 @@ from textual.widgets import Input, Static
 
 import desktop
 import keychain
-from apppaths import app_version, log_dir
+from apppaths import app_version, log_dir, make_folder
 from board import Board, fit_hints, remember_change
 from canvas import cut
 from githubapi import GitHub, GitHubError, Identity, RepoInfo, Team, ensure_hook, teams_above
@@ -2459,7 +2459,7 @@ def start_log(folder: Path) -> logging.Handler:
     """The log, agent-frolic.log in `folder`. Past LOG_BYTES it starts afresh, with the
     LOG_KEPT before it kept beside it and older ones deleted: a board left open for months
     does not fill the disk, nor keep every private repository name it ever read."""
-    folder.mkdir(parents=True, exist_ok=True)
+    make_folder(folder)
     handler = RotatingFileHandler(folder / "agent-frolic.log", maxBytes=LOG_BYTES, backupCount=LOG_KEPT,
                                   encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))

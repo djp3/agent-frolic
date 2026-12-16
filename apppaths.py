@@ -40,6 +40,15 @@ def data_dir() -> Path:
     return CODE_DIR
 
 
+def make_folder(folder: Path) -> None:
+    """Make a folder the app keeps its files in, and any above it that are missing, for their
+    user alone: what is kept there names private repositories. The XDG rules ask for as much
+    of their folders on Linux, where a home may be open to the computer's other users; on the
+    Mac ~/Library is closed to them already. A folder that is there stays as it is."""
+    for missing in reversed([path for path in (folder, *folder.parents) if not path.exists()]):
+        missing.mkdir(mode=0o700, exist_ok=True)
+
+
 def write_json(path: Path, data: object) -> bool:
     """Save `data` to `path` as JSON, whole or not at all: it is written to a file beside
     it, made sure of on disk, then put in its place in one step, so a crash or a full disk
@@ -47,7 +56,7 @@ def write_json(path: Path, data: object) -> bool:
     has in memory. Returns whether it was saved."""
     tmp = path.with_suffix(".tmp")
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(path.parent)
         with open(tmp, "w") as f:
             f.write(json.dumps(data, indent=2) + "\n")
             f.flush()
