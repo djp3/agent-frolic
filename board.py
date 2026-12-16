@@ -753,9 +753,9 @@ class Board(Screen):
     def animate_tick(self) -> None:
         """A draw on every beat while a wheel turns, so that each of its places shows, and
         on every other beat when none does: four times a second is all the washes and the
-        timers ask, and a board is open all day."""
+        timers ask, and a board is open all day. And none while nobody can see it (main.see)."""
         self.beat += 1
-        if self.is_current and (self.moving or self.beat % 2 == 0):
+        if self.is_current and self.app.in_sight and (self.moving or self.beat % 2 == 0):
             self.draw()
 
     def fit(self) -> None:

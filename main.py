@@ -78,7 +78,7 @@ from urllib.parse import urlsplit
 
 from rich.cells import cell_len
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
@@ -341,6 +341,13 @@ class SetupScreen(Screen):
 
 # ---- the app ---------------------------------------------------------------------------
 
+# What the app's own window presses when it goes out of everyone's sight (minimized, wholly behind
+# others, on another desktop, on a screen that is off) and when it comes back: macos/Sources' tellSight,
+# linux/host.py's tell_sight. Keys, since keys are what a terminal can send a program, and these two
+# because no keyboard has them. A terminal that is not ours says nothing, and the board is drawn always.
+OUT_OF_SIGHT, IN_SIGHT = "f34", "f35"
+
+
 class Frolic(App):
     TOKEN_RETRY_S = 30            # how often a stored token GitHub could not be reached for is checked again
     WEBHOOK_SHARE = 0.5           # of GitHub's hourly allowance, the most that reads webhooks ask for may use
@@ -498,6 +505,7 @@ class Frolic(App):
         self.setup = SetupScreen()
         self.title_shown: str | None = None       # the terminal title last written: none is written twice
         self.leaving = False                      # set as the app quits: the title stays cleared
+        self.in_sight = True                      # whether anyone can see the window, as far as it has said
 
     def on_mount(self) -> None:
         self.install_screen(self.board, "board")
@@ -797,14 +805,39 @@ class Frolic(App):
     def in_dialog(self) -> bool:
         return isinstance(self.screen, ModalScreen)
 
+    async def on_event(self, event: events.Event) -> None:
+        """The window's word on whether it can be seen stops here: to Textual it would be a key
+        the user pressed, and so a window the user is in. Anything else typed or clicked
+        comes from someone who sees the board, whatever the window said last."""
+        if isinstance(event, events.Key) and event.key in (OUT_OF_SIGHT, IN_SIGHT):
+            self.see(event.key == IN_SIGHT)
+            return
+        if isinstance(event, (events.Key, events.MouseDown)):
+            self.see(True)
+        await super().on_event(event)
+
+    def see(self, in_sight: bool) -> None:
+        """The window can be seen, or no longer can. Out of sight nothing is drawn, which is most
+        of the work a board left open does; GitHub, its webhooks and the agents are read as
+        ever. Back in sight it is drawn at once, with all that came meanwhile."""
+        if in_sight != self.in_sight:
+            self.in_sight = in_sight
+            self.draw()
+
     def draw(self) -> None:
         """Redraw whichever of the two screens is showing (under a dialog, the one beneath),
-        and the terminal's title, should the number of repositories watched have changed."""
+        and the terminal's title, should the number of repositories watched have changed.
+        Out of sight only the title is, which the Dock and the window lists still show, and
+        the board takes note of what changed when it does: or it would wash all of it, hours
+        later, as having changed just then."""
         self.set_window_title(window_title(self.watched()))
         for screen in reversed(self.screen_stack):
             if isinstance(screen, (Board, SetupScreen)):
                 try:
-                    screen.draw()
+                    if self.in_sight:
+                        screen.draw()
+                    elif screen is self.board:
+                        screen.look()
                 except Exception:                            # a last tick while the app is closing
                     pass
                 return

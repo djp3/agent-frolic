@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Linux app's window for real: linux/host.py under the system's python3, on a screen that is
 not there (Xvfb). Only on Linux, with what DEVELOPMENT.md says to install."""
+import re
 import shutil
 import subprocess
 import sys
@@ -119,3 +120,27 @@ xdotool mousemove 1000 700; sleep 1; pkill -P $HOST; kill $HOST""")
     *_, first, second, last = heard.split(b"\x1b[<")             # (moving the window told of a move as well)
     assert first != second and b"35;1;1M" not in (first, second), heard     # the two over the board,
     assert last == b"35;1;1M", heard                                       # and the one as it left
+
+
+def test_the_board_hears_when_its_window_goes_out_of_sight_and_comes_back(tmp_path):
+    """The window is taken off the screen, as minimizing does, and put back. (The pointer is moved
+    off it first: it would be told of that as well.)"""
+    board = f"""stty raw -echo
+printf '\\033]0;a made-up title\\007'
+touch "{tmp_path}/ready"
+exec cat > "{tmp_path}/heard\""""
+    done = on_a_screen(tmp_path, board, f"""
+for _ in $(seq 100); do [ -f "{tmp_path}/ready" ] && break; sleep 0.2; done
+ID=$(xdotool search --sync --onlyvisible --name 'a made-up title' | tail -1)
+xdotool windowmove $ID 0 0 windowsize $ID 600 400; xdotool mousemove 1000 700
+sleep 12; cp "{tmp_path}/heard" "{tmp_path}/in-sight"
+xdotool windowunmap $ID; sleep 2; cp "{tmp_path}/heard" "{tmp_path}/gone"
+xdotool windowmap $ID; sleep 2; cp "{tmp_path}/heard" "{tmp_path}/back"
+pkill -P $HOST; kill $HOST""")
+
+    def said(when):
+        return re.findall(rb"\x1b\[5739[78]u", (tmp_path / when).read_bytes())
+
+    assert said("in-sight") == [], done.stderr                     # it looked twice, and it can be seen
+    assert said("gone") == [b"\x1b[57397u"], done.stderr
+    assert said("back") == [b"\x1b[57397u", b"\x1b[57398u"], done.stderr

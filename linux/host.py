@@ -25,6 +25,11 @@ STOP_WAIT_S = 10.0
 # A move of the pointer to the first cell of the screen, with no button held, as a terminal
 # tells a program that asked for the pointer's moves.
 POINTER_GONE = b"\x1b[<35;1;1M"
+# F34 and F35, which no keyboard has, as a terminal sends them: nobody can see the window, and it can
+# be seen again (main.OUT_OF_SIGHT, main.IN_SIGHT). The board draws nothing in between.
+OUT_OF_SIGHT, IN_SIGHT = b"\x1b[57397u", b"\x1b[57398u"
+# How often the window asks to be painted, to find out whether it still is (run, look).
+LOOK_S = 5
 PTY_FLAGS_DEFAULT = 0
 
 
@@ -177,6 +182,10 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
     app = Gtk.Application(application_id=APP_ID, flags=flags)
     window = terminal = core = None
     closing = again = stopped = False
+    minimized = False
+    painted = None                                     # whether it was since the last look; None before it ever was
+    shown = True                                       # and what the last look made of that
+    told = True                                        # what the board was last told: it can be seen
 
     def activate(_app):
         """The app was started: for the first time, or again while it runs."""
@@ -204,15 +213,60 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
         terminal.connect("key-press-event", key_pressed)
         terminal.connect("leave-notify-event", pointer_left)
         window.connect("delete-event", close_window)
+        window.connect("window-state-event", state_changed)
         window.show_all()
+        window.get_frame_clock().connect("after-paint", after_paint)
         GLib.idle_add(core.start)
+        GLib.timeout_add(LOOK_S * 1000, look)
 
     def start_again():
+        nonlocal told
         terminal.reset(True, True)
+        told = True                                    # a new board takes it that it can be seen
         core.start()
 
     def title_changed(_terminal):
         window.set_title(terminal.get_window_title() or NAME)
+        tell_sight()                                   # a board that sets its title is up and listening
+
+    def tell_sight():
+        """Tell the board when nobody can see its window, and when it can be seen again. It
+        stops drawing in between, which is most of the work it does, and goes on reading
+        GitHub. (The Mac's window does so too: tellSight.)"""
+        nonlocal told
+        seen = shown and not minimized
+        if seen != told and core.pid is not None:
+            told = seen
+            terminal.feed_child(IN_SIGHT if seen else OUT_OF_SIGHT)
+
+    def look():
+        """GTK 3 has no word for a window that is wholly behind others or on another workspace.
+        But a desktop does not have such a window painted (on Wayland; on X11 it depends on
+        the desktop). So it asks to be painted, and by the next look it was, or it cannot be
+        seen. What it asked for stays asked: it is painted the moment it comes back
+        (after_paint). One that was never painted at all says nothing, and is taken to be seen:
+        a board that rests while someone looks at it is worse than one that never does."""
+        nonlocal painted, shown
+        if painted is not None:
+            shown, painted = painted, False
+        terminal.queue_draw()
+        tell_sight()
+        return True
+
+    def after_paint(_clock):
+        """A frame of the window was painted. (Not the terminal's "draw": that comes with a cairo
+        context, which Python is handed only where one more package is installed.)"""
+        nonlocal painted, shown
+        painted = True
+        if not shown:
+            shown = True
+            tell_sight()
+
+    def state_changed(_window, event):
+        nonlocal minimized
+        minimized = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
+        tell_sight()
+        return False
 
     def key_pressed(_terminal, event):
         nonlocal stopped

@@ -103,6 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
     private var coreRunning = false
     /// Set by Restart Board; consumed when the old process has actually gone away.
     private var restartRequested = false
+    /// Whether the board was last told that its window can be seen (tellSight). A board that
+    /// was told nothing takes it that it can.
+    private var toldInSight = true
 
     private let defaults = UserDefaults.standard
     private var fontSize: CGFloat {
@@ -197,6 +200,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The window has gone out of everyone's sight, or come back.
+    func windowDidChangeOcclusionState(_ notification: Notification) { tellSight() }
+
+    /// Tells the board when nobody can see its window: minimized, hidden, wholly behind others,
+    /// on another desktop, or on a screen that is off. It stops drawing then, which is most of
+    /// the work it does, and goes on reading GitHub. SwiftTerm goes by the same state and paints
+    /// nothing then, but the board cannot know that by itself. It is told with a key that no
+    /// keyboard has, F34 or F35 as a terminal sends it (main.OUT_OF_SIGHT, main.IN_SIGHT).
+    private func tellSight() {
+        let inSight = window.occlusionState.contains(.visible)
+        guard coreRunning, inSight != toldInSight else { return }
+        toldInSight = inSight
+        terminal.process.send(data: Array((inSight ? "\u{1b}[57398u" : "\u{1b}[57397u").utf8)[...])
+    }
+
     // MARK: - the Python core
 
     /// True for `swift run` during development: only the assembled bundle has an
@@ -233,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
         }
         terminal.feed(text: "\u{1b}[2J\u{1b}[H")
         coreRunning = true
+        toldInSight = true
         terminal.startProcess(executable: exe, args: [], environment: childEnvironment(), execName: "agent-frolic-core")
     }
 
@@ -250,7 +269,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Loca
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
-        DispatchQueue.main.async { [weak self] in self?.window.title = title.isEmpty ? self?.defaultTitle ?? "" : title }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.window.title = title.isEmpty ? self.defaultTitle : title
+            // A board that sets its title is up and listening. One that was started while its
+            // window was out of sight is told so now: nothing will change to tell it later.
+            self.tellSight()
+        }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}

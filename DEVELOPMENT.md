@@ -54,6 +54,14 @@ The shared tests run as on the Mac wherever they run (`one_platform` in `tests/c
 that the words on screen can be written down in them. Each platform's own are in
 `tests/test_mac_desktop.py` and `tests/test_linux_desktop.py`.
 
+**The windows** tell the board, through its terminal, two things a terminal has no word for:
+
+- the pointer has left: one more move, to the window's edge;
+- nobody can see the window (minimized, wholly behind others, on another desktop), and later that
+  it can be seen again: the keys F34 and F35, which no keyboard has. In between the board draws
+  nothing, which is most of its work, and reads GitHub as ever (`Frolic.see`). A terminal that
+  says nothing of it, iTerm2 say, has a board that always draws.
+
 **Another system**, Windows say, is a sibling of these two:
 
 - a `windows_desktop.py`, named in `current()`;
@@ -101,6 +109,9 @@ is on the page of its **Linux** run, under Artifacts. Install it, and check that
 7. Chosen from the menu while it is open, it comes forward, and there is still one window.
 8. The history of a pull request comes up where the pointer rests for two seconds, and does not
    when the pointer has left the window.
+9. With an agent at work, `top` shows `agent-frolic-core` using a few percent of a processor. Some
+   ten seconds after the window is minimized, or wholly covered by another, it uses next to none,
+   and the board is up to date the moment the window is back. Try it on Wayland and on X11.
 
 ## Building the Mac app
 
