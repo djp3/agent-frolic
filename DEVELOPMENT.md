@@ -72,7 +72,7 @@ does not have: it is in the deadsnakes PPA.
 
     sudo add-apt-repository ppa:deadsnakes/ppa
     sudo apt install python3.14 python3.14-venv python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 \
-        xvfb xauth x11-utils                                        # the last three for the tests
+        xvfb xauth x11-utils dbus-daemon                            # the last four for the tests
     python3.14 -m venv .venv
     .venv/bin/pip install --require-hashes -r requirements.lock -r requirements-linux.lock
     /usr/bin/python3 linux/host.py           # the window, around the app from this checkout

@@ -52,7 +52,7 @@ class CoreProcess:
 
     def start(self) -> None:
         """Start the core, or start it again after it has ended."""
-        self.pending = True
+        self.pending, self.stopping, self._stop_scheduled = True, False, False
         self.terminal.spawn_async(
             self.pty_flags, None, self.command, None, 0, None, None, -1, None,
             self._spawned, None,
@@ -85,10 +85,12 @@ class CoreProcess:
             pass
         if not self._stop_scheduled:
             self._stop_scheduled = True
-            self.schedule(STOP_WAIT_S, self._kill_if_running)
+            asked = self.pid
+            self.schedule(STOP_WAIT_S, lambda: self._kill_if_running(asked))
 
-    def _kill_if_running(self) -> bool:
-        if self.pid is not None:
+    def _kill_if_running(self, asked: int) -> bool:
+        """End the core that was asked to stop and has not: not one started since."""
+        if self.pid == asked:
             try:
                 os.kill(self.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -148,29 +150,59 @@ def _show_error(Gtk, parent, error) -> None:
     dialog.destroy()
 
 
-def run(command: list[str], log: Path) -> int:
+def run(command: list[str], log: Path, one_copy: bool = True) -> int:
+    """Open the window and stay until it is closed. With `one_copy`, only one of them runs: a
+    second start finds the first, has it come forward, and ends. Two would each save the whole
+    list of repositories from their own memory, and the one would undo what the other did."""
     import gi
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("Vte", "2.91")
-    from gi.repository import GLib
+    from gi.repository import Gio, GLib
 
     # Before Gtk loads: the window's name is made from the program's, which is otherwise this
     # script's file name, and no dock could tie that to the menu entry.
     GLib.set_prgname(APP_ID)
     from gi.repository import Gdk, Gtk, Vte
 
-    Gtk.init(None)
-    Gdk.set_program_class(APP_ID)
-    Gtk.Window.set_default_icon_name(NAME)
-    window = Gtk.Window(title=NAME)
-    window.set_default_size(1100, 720)
-    terminal = Vte.Terminal()
-    terminal.set_scrollback_lines(10000)
-    terminal.set_audible_bell(False)
-    window.add(terminal)
-    closing = stopped = False
+    os.environ.setdefault("AGENT_FROLIC_VERSION", _version())
+    flags = Gio.ApplicationFlags.DEFAULT_FLAGS if one_copy else Gio.ApplicationFlags.NON_UNIQUE
+    app = Gtk.Application(application_id=APP_ID, flags=flags)
+    window = terminal = core = None
+    closing = again = stopped = False
+
+    def activate(_app):
+        """The app was started: for the first time, or again while it runs."""
+        nonlocal again
+        if window is None:
+            open_window()
+        elif closing:
+            again = True                               # its board is still ending: it opens again after that
+        else:
+            window.present()
+
+    def open_window():
+        nonlocal window, terminal, core
+        Gdk.set_program_class(APP_ID)
+        Gtk.Window.set_default_icon_name(NAME)
+        window = Gtk.ApplicationWindow(application=app, title=NAME)
+        window.set_default_size(1100, 720)
+        terminal = Vte.Terminal()
+        terminal.set_scrollback_lines(10000)
+        terminal.set_audible_bell(False)
+        window.add(terminal)
+        core = CoreProcess(terminal, command, on_exit=child_exited, on_error=spawn_failed,
+                           pty_flags=Vte.PtyFlags.DEFAULT)
+        terminal.connect("window-title-changed", title_changed)
+        terminal.connect("key-press-event", key_pressed)
+        window.connect("delete-event", close_window)
+        window.show_all()
+        GLib.idle_add(core.start)
+
+    def start_again():
+        terminal.reset(True, True)
+        core.start()
 
     def title_changed(_terminal):
         window.set_title(terminal.get_window_title() or NAME)
@@ -179,46 +211,37 @@ def run(command: list[str], log: Path) -> int:
         nonlocal stopped
         if stopped and event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             stopped = False
-            terminal.reset(True, True)
-            core.start()
+            start_again()
             return True
         return _paste_key(terminal, event, Gtk, Gdk)
 
     def child_exited(status):
-        nonlocal stopped
-        if closing or status == 0:                     # the window was closed, or q pressed on the board
-            if not closing:
-                window.destroy()
-            Gtk.main_quit()
-            return
-        stopped = True
-        terminal.feed(stopped_text(status, log))
-
-    terminal.connect("window-title-changed", title_changed)
-    terminal.connect("key-press-event", key_pressed)
+        nonlocal closing, again, stopped
+        if closing and again:
+            closing = again = False
+            start_again()
+            window.present()
+        elif closing or status == 0:                   # the window was closed, or q pressed on the board
+            app.quit()
+        else:
+            stopped = True
+            terminal.feed(stopped_text(status, log))
 
     def spawn_failed(error):
         _show_error(Gtk, window, error)
-        Gtk.main_quit()
-
-    core = CoreProcess(terminal, command, on_exit=child_exited, on_error=spawn_failed,
-                       pty_flags=Vte.PtyFlags.DEFAULT)
+        app.quit()
 
     def close_window(_window, _event):
         nonlocal closing
         closing = True
         if core.pid is None and not core.pending:
-            Gtk.main_quit()
+            app.quit()
         else:
             core.stop()
         return True
 
-    window.connect("delete-event", close_window)
-    window.show_all()
-    os.environ.setdefault("AGENT_FROLIC_VERSION", _version())
-    GLib.idle_add(core.start)
-    Gtk.main()
-    return 0
+    app.connect("activate", activate)
+    return app.run(None)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -226,8 +249,10 @@ def main(argv: list[str] | None = None) -> int:
     command = args or source_command()
     if not command or not command[0]:
         raise SystemExit("agent-frolic: core command is empty")
+    # From a checkout the window is one of its own beside the installed app's, and keeps its
+    # files next to the code.
     checkout = None if args else Path(__file__).resolve().parent.parent
-    return run(command, log_path(os.environ, Path.home(), checkout))
+    return run(command, log_path(os.environ, Path.home(), checkout), one_copy=checkout is None)
 
 
 if __name__ == "__main__":
