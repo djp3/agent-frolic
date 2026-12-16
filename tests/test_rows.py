@@ -95,6 +95,25 @@ async def test_a_row_too_long_for_its_box_never_pushes_the_next_one_down():
 
 
 @drive
+async def test_a_selection_leaves_every_row_where_it_is_however_long_they_are():
+    """In a window narrower than the list, its rows are cut off at the edge. With text selected the
+    whole is drawn at once, and each long row was wrapped there: those below moved down, and
+    a click picked another pull request than the one it was on."""
+    app = Pair("bare")
+    async with app.run_test(size=(40, 20)) as pilot:
+        rows = app.query_one("#rows", Rows)
+        rows.update(TEXTS[3])
+        await pilot.pause()
+        before = [[cell[0] for cell in row] for row in app.shown("#rows")]
+        app.screen.selections = {rows: Selection(Offset(2, 0), Offset(5, 0))}
+        await pilot.pause()
+        shown = app.shown("#rows")
+        assert [[cell[0] for cell in row] for row in shown] == before
+        assert shown[0][3][1] != shown[0][10][1]                 # and the selection shows
+        assert app.screen.get_selected_text() == "row"
+
+
+@drive
 async def test_only_the_rows_that_changed_are_asked_for_and_none_for_the_same_text(monkeypatch):
     app = Pair("pane")
     asked = []

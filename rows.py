@@ -28,7 +28,10 @@ def same(was: Text | None, now: Text | None) -> bool:
 
 class Rows(Widget, inherit_bindings=False):
     """Rows of text, set whole with `update`. Its size is the style sheet's to say, never the
-    text's: an update asks for no layout."""
+    text's: an update asks for no layout. And a row is one row of the screen, however long: one
+    that has no room is cut off, or those below it would move. It takes both rules: a row that
+    is not wrapped is still folded onto the next, unless it is clipped."""
+    DEFAULT_CSS = "Rows { text-wrap: nowrap; text-overflow: clip; }"
 
     def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
         super().__init__(id=id, classes=classes)
