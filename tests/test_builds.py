@@ -65,3 +65,78 @@ def test_both_builds_look_at_the_python_before_they_use_it():
     for build in ("build_app.sh", "build_deb.sh"):
         text = (ROOT / "scripts" / build).read_text()
         assert text.index('scripts/check_python.sh "$PY"') < text.index("PyInstaller --noconfirm"), build
+
+
+# ---- the workflows -----------------------------------------------------------------------
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def workflow(name: str) -> str:
+    """Without its comments."""
+    return "\n".join(line for line in (WORKFLOWS / name).read_text().splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_every_pull_request_is_tested_and_built_on_both_systems_and_sees_no_secret():
+    mac, linux = workflow("macos-ci.yml"), workflow("linux-ci.yml")
+    for ci in (mac, linux):
+        assert "pull_request:" in ci and "pull_request_target" not in ci
+        assert "branches: [main, develop]" in ci and "permissions:\n  contents: read" in ci
+        assert ".venv/bin/python -m pytest -q" in ci and "secrets." not in ci
+    assert "runs-on: macos-latest" in mac and "scripts/build_app.sh" in mac and 'CODESIGN_IDENTITY: "-"' in mac
+    assert "runs-on: ubuntu-24.04" in linux and "scripts/build_deb.sh" in linux
+
+
+def test_every_workflow_uses_the_builds_python_the_locks_and_actions_pinned_to_a_commit():
+    found = sorted(path.name for path in WORKFLOWS.glob("*.yml"))
+    assert found == ["linux-ci.yml", "linux-package.yml", "macos-ci.yml"]
+    for name in found:
+        text = workflow(name)
+        assert re.findall(r'python-version: "([^"]+)"', text) == [build_python()], name
+        locks = re.search(r"pip install --require-hashes (.*)", text)[1]
+        assert ("requirements-linux.lock" in locks) is ("ubuntu" in text) and "requirements.lock" in locks, name
+        uses = re.findall(r"uses: (\S+)", text)
+        assert uses and all(re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", one) for one in uses), name
+
+
+def test_the_releases_linux_package_is_built_from_its_tag_with_no_key_of_ours():
+    """The keys that sign the Mac app are in a Mac's keychain, and stay there."""
+    text = workflow("linux-package.yml")
+    assert '[ "$GITHUB_REF_TYPE" = tag ]' in text and '[ "v$VERSION" = "$GITHUB_REF_NAME" ]' in text
+    assert "secrets." not in text and "on:\n  workflow_dispatch:" in text and "pull_request" not in text
+
+
+GH = r"""#!/bin/bash
+echo "gh $*" >> "$CALLS"
+case "$1 $2" in
+    "release view") cat "$ASSETS" 2>/dev/null; [ -f "$ASSETS" ] ;;
+    "run list") echo 7; ! grep -q '^gh workflow run' "$CALLS" || echo 8 ;;
+    "workflow run") [ -z "${SAYS_WHERE:-}" ] || echo "https://github.com/djp3/agent-frolic/actions/runs/9" ;;
+    "run watch") [ -z "${BREAKS:-}" ] || exit 1; echo "${LEAVES:-agent-frolic_9.9.9_amd64.deb}" >> "$ASSETS" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize("how, code, says, watched", [
+    ({}, 0, "attached: https://github.com/djp3/agent-frolic/releases/download/v9.9.9/agent-frolic_9.9.9_amd64.deb", "8"),
+    ({"SAYS_WHERE": "1"}, 0, "actions/runs/9", "9"),
+    ({"BREAKS": "1"}, 1, "the Linux package's build failed: https://github.com/djp3/agent-frolic/actions/runs/8", "8"),
+    ({"LEAVES": "another.deb"}, 1, "v9.9.9 does not carry agent-frolic_9.9.9_amd64.deb", "8"),
+    ({"ASSETS": "/nowhere"}, 1, "no release v9.9.9", None),
+])
+def test_the_package_is_attached_by_the_run_that_was_started_or_it_is_said_why_not(tmp_path, how, code, says, watched):
+    """Run for real, with GitHub stood in for. Run 7 is an earlier one on the same tag."""
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(GH)
+    gh.chmod(0o755)
+    (tmp_path / "calls").touch()
+    (tmp_path / "assets").write_text("agent-frolic-9.9.9.zip\nappcast.xml\n")
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "CALLS": str(tmp_path / "calls"), "ASSETS": str(tmp_path / "assets"),
+           "ATTACH_PAUSE": "0", **how}
+    done = subprocess.run([str(ROOT / "scripts" / "attach_deb.sh"), "v9.9.9"], capture_output=True, text=True, env=env,
+                          timeout=60)
+    assert done.returncode == code and says in done.stdout + done.stderr, done.stdout + done.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert watched is None or f"gh run watch {watched} " in calls
+    assert (watched is not None) == ("gh workflow run linux-package.yml --repo djp3/agent-frolic --ref v9.9.9" in calls)
