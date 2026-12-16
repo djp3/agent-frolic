@@ -67,7 +67,7 @@ def test_the_app_carries_the_licenses_of_the_packages_its_host_links():
     linked = {line.split('name: "')[1].split('"')[0] for line in package.splitlines() if ".product(name:" in line}
     assert linked == {"Sparkle", "SwiftTerm"}                           # one more linked is one more license
     notice = " ".join((ROOT / "NOTICE").read_text().split())
-    assert ("The texts of Sparkle's and SwiftTerm's are in the app, beside its own: LICENSE-Sparkle and "
+    assert ("The texts of Sparkle's and SwiftTerm's are in the Mac app, beside its own: LICENSE-Sparkle and "
             "LICENSE-SwiftTerm in Contents/Resources.") in notice
 
 

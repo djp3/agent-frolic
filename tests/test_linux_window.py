@@ -1,0 +1,121 @@
+# Copyright (C) 2026 Don Patterson
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Linux app's window for real: linux/host.py under the system's python3, on a screen that is
+not there (Xvfb). Only on Linux, with what DEVELOPMENT.md says to install."""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+pytestmark = [
+    pytest.mark.skipif(sys.platform != "linux", reason="the window is GTK's, on Linux"),
+    pytest.mark.skipif(any(shutil.which(tool) is None for tool in ("xvfb-run", "xprop", "dbus-run-session", "xdotool")),
+                       reason="needs xvfb, x11-utils, dbus-daemon and xdotool"),
+]
+
+
+def on_a_screen(tmp_path, core: str, then: str, opened: bool = True) -> subprocess.CompletedProcess:
+    """Open the window around a made-up core, then run some shell with $HOST its process
+    (or have the shell open it, when not `opened`). The
+    screen and the session bus, on which a second start finds the first, are the test's own."""
+    program = tmp_path / "core"
+    program.write_text(f"#!/bin/sh\n{core}\n")
+    program.chmod(0o755)
+    script = tmp_path / "script"
+    script.write_text(f'''export GDK_BACKEND=x11
+start() {{ /usr/bin/python3 "{ROOT}/linux/host.py" "{program}"; }}
+{'start & HOST=$!' if opened else ''}
+{then}
+''')
+    return subprocess.run(["xvfb-run", "-a", "dbus-run-session", "--", "bash", str(script)], capture_output=True,
+                          text=True, timeout=60, cwd=tmp_path)
+
+
+def test_the_window_has_the_boards_title_and_the_menu_entrys_name(tmp_path):
+    done = on_a_screen(tmp_path, r"printf '\033]0;a made-up title\007'; exec sleep 40", """
+for _ in $(seq 100); do xprop -name 'a made-up title' WM_CLASS 2>/dev/null && break; sleep 0.2; done
+kill $HOST""")
+    assert 'WM_CLASS(STRING) = "net.djp3.agent-frolic", "net.djp3.agent-frolic"' in done.stdout, done.stderr
+
+
+def test_the_window_closes_when_the_board_is_quit(tmp_path):
+    done = on_a_screen(tmp_path, "sleep 1", 'wait $HOST; echo "ended with $?"')
+    assert "ended with 0" in done.stdout, done.stderr
+
+
+def test_the_window_stays_when_the_board_stopped_on_its_own(tmp_path):
+    done = on_a_screen(tmp_path, f'echo started >> "{tmp_path}/starts"; exit 3', f"""
+for _ in $(seq 100); do [ -f "{tmp_path}/starts" ] && break; sleep 0.2; done
+sleep 3; kill -0 $HOST && echo "still open"; kill $HOST""")
+    assert "still open" in done.stdout, done.stderr
+    assert (tmp_path / "starts").read_text() == "started\n"                # and it was not started again unasked
+
+
+def test_starting_it_again_opens_no_second_window_and_starts_no_second_board(tmp_path):
+    done = on_a_screen(tmp_path, f'echo started >> "{tmp_path}/starts"; exec sleep 40', f"""
+for _ in $(seq 100); do [ -f "{tmp_path}/starts" ] && break; sleep 0.2; done
+timeout 20 bash -c "$(declare -f start); start"; echo "the second ended with $?"
+sleep 1; kill -0 $HOST && echo "the first is open"; pkill -P $HOST; kill $HOST""")
+    assert "the second ended with 0" in done.stdout and "the first is open" in done.stdout, done.stderr
+    assert (tmp_path / "starts").read_text() == "started\n"
+
+
+
+# Runs the window in this process, so as to reach it: its close button is pressed once the board
+# has made the file that says it is ready.
+CLOSED_BY_ITS_BUTTON = """
+import sys
+from pathlib import Path
+root, core, ready = sys.argv[1:]
+sys.path.insert(0, root)
+import linux.host as host
+from gi.repository import Gio, GLib
+
+def press():
+    if not Path(ready).exists():
+        return True
+    window, = Gio.Application.get_default().get_windows()
+    window.close()
+    GLib.timeout_add(500, lambda: print("on screen:", window.get_visible(), flush=True))
+    return False
+
+GLib.timeout_add(100, press)
+sys.exit(host.run([core], Path("/nowhere"), one_copy=False))
+"""
+
+
+def test_closing_the_window_lets_the_board_take_its_time_to_end(tmp_path):
+    """This board takes four seconds. It had two, and was made to end in the middle."""
+    board = f"""trap 'sleep 4; echo "by itself" > "{tmp_path}/ended"; exit 0' TERM
+touch "{tmp_path}/ready"
+while :; do sleep 0.1; done"""
+    (tmp_path / "driver.py").write_text(CLOSED_BY_ITS_BUTTON)
+    done = on_a_screen(tmp_path, board, f"""
+/usr/bin/python3 "{tmp_path}/driver.py" "{ROOT}" "{tmp_path}/core" "{tmp_path}/ready"
+echo "it ended with $?"
+""",
+                       opened=False)
+    assert "on screen: False" in done.stdout and "it ended with 0" in done.stdout, done.stderr
+    assert (tmp_path / "ended").read_text() == "by itself\n"
+
+
+def test_the_board_hears_that_the_pointer_has_left(tmp_path):
+    """The board writes down what its terminal sends it; it asks for the pointer's moves as
+    Textual does."""
+    board = f"""stty raw -echo
+printf '\\033[?1003h\\033[?1006h\\033]0;a made-up title\\007'
+touch "{tmp_path}/ready"
+exec cat > "{tmp_path}/heard\""""
+    on_a_screen(tmp_path, board, f"""
+for _ in $(seq 100); do [ -f "{tmp_path}/ready" ] && break; sleep 0.2; done
+ID=$(xdotool search --sync --onlyvisible --name 'a made-up title' | tail -1)
+xdotool windowmove $ID 0 0 windowsize $ID 600 400; sleep 1
+xdotool mousemove 300 200; sleep 0.5; xdotool mousemove 320 210; sleep 0.5
+xdotool mousemove 1000 700; sleep 1; pkill -P $HOST; kill $HOST""")
+    heard = (tmp_path / "heard").read_bytes()
+    *_, first, second, last = heard.split(b"\x1b[<")             # (moving the window told of a move as well)
+    assert first != second and b"35;1;1M" not in (first, second), heard     # the two over the board,
+    assert last == b"35;1;1M", heard                                       # and the one as it left

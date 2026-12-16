@@ -4,21 +4,18 @@
 
 Aaah!  One pull request has sat for three days, waiting on a review nobody knew was theirs.
 Another is approved and stuck behind the one it is stacked on. Dependabot asked your team for
-five reviews and everyone on it assumed someone else had them. agent-frolic is a desktop app for
-macOS and Linux that puts the open pull requests of the repositories you choose on one board, with
+five reviews and everyone on it assumed someone else had them. agent-frolic is an app for Mac
+and Linux that puts the open pull requests of the repositories you choose on one board, with
 whatever you can get moving marked in yellow, so the work keeps moving and nothing waits on you
-without your knowing. (A frolic is an Amish barn raising: everyone turns up, and the barn goes up
-in a day.)
+without your knowing. (A frolic is an Amish barn raising: everyone turns up, and the barn goes
+up in a day.)
 
 It is designed to work with [agent-farm](https://github.com/djp3/agent-farm) and
 [agent-grange](https://github.com/djp3/agent-grange), which bring your team's agents onto the
 board: see [below](#made-to-work-with-agent-farm-and-agent-grange).
 
-**[Download for Mac](https://github.com/djp3/agent-frolic/releases/latest)** · macOS 27+ on
-Apple silicon · free and open source
-
-**Linux:** Linux Mint 22.3 / Ubuntu 24.04-base, amd64. The Debian package is built with
-`scripts/build_linux_deb.sh`; see [Linux installation](#linux-installation) below.
+**[Download for Mac or Linux](https://github.com/djp3/agent-frolic/releases/latest)** · macOS
+27+ on Apple silicon · Ubuntu 24.04 and Linux Mint 22.3 on x86_64 · free and open source
 
 ![agent-frolic showing the open pull requests of two repositories: a card for each person and team something waits on, with their agents, the pull requests drawn as stacks, each with its age as a bar and a figure, each person's agents numbered beneath them, an agent with no open pull request on a line under its repository, each repository's line ending in the countdown to its next read, what needs effort, the drawer for the selected one, and the keys along the foot](docs/screenshot.png)
 
@@ -72,16 +69,18 @@ merge (it sends no webhook when it knows), and while the tunnel does not lead ba
 After the computer has slept, the repositories with webhooks are read at once: what GitHub sent
 meanwhile reached nobody.
 
-### Your token in your system's secret store. Your work on your computer.
+### Your token in your Keychain. Your work on your computer.
 
-The GitHub token and the two secrets webhooks need stay in the operating system's secret store:
-the macOS Keychain on Mac, Secret Service on Linux. They are never kept in a file, log or error
-message. The app talks to GitHub, to ngrok if you turn webhooks on, and to the agent-grange on this
-computer if one is running (at `127.0.0.1` only). The macOS app checks for updates once a day;
-Linux package updates are installed through APT. The app reads your pull requests and never changes
-one. The only thing it writes on GitHub is its own webhook, on the repositories you ask it to.
+The GitHub token, and the two secrets webhooks need, are kept in the macOS Keychain (on Linux,
+in your keyring) and nowhere else: never in a file, a log or an error message. The app talks to
+GitHub, to ngrok if you turn webhooks on, and to the agent-grange on this computer if one is
+running (at `127.0.0.1` only), and on the Mac it checks for an update once a day. It reads your
+pull requests and never changes one. The only thing it writes on GitHub is its own webhook, on
+the repositories you ask it to.
 
 ## Install
+
+### On the Mac
 
 1. Download `agent-frolic-<version>.zip` from the
    [latest release](https://github.com/djp3/agent-frolic/releases/latest), unzip it and drag
@@ -96,49 +95,43 @@ You need macOS 27 or later on Apple silicon, and a GitHub token. On macOS 26 or 
 app does not open: macOS says it needs a newer system. The Python inside it is built for
 macOS 27, and the build holds the whole app to that.
 
-### Linux installation
+### On Linux
 
-The first Linux package target is amd64 on Linux Mint 22.3 or Ubuntu 24.04-base. Install the
-`.deb` with APT; GTK 3 and VTE are installed as system dependencies:
+1. Download `agent-frolic_<version>_amd64.deb` from the
+   [latest release](https://github.com/djp3/agent-frolic/releases/latest).
+2. Install it, and open **agent-frolic** from the applications menu:
 
-```sh
-sudo apt install ./agent-frolic_*_amd64.deb
-```
+   ```sh
+   sudo apt install ./agent-frolic_*_amd64.deb
+   ```
 
-Launch **Agent Frolic** from your desktop's application menu. Linux secrets require an unlocked
-Secret Service provider in the desktop session (GNOME Keyring is installed as a recommended
-package). The app does not store secrets in plaintext when Secret Service is unavailable.
+It is built for Ubuntu 24.04 and Linux Mint 22.3, on x86_64. There it does not update itself:
+install a newer package the same way, and your settings and repositories stay.
 
-Linux has no in-app updater. To update, install the newer `.deb` with APT; the package manager
-upgrades the existing installation and keeps your settings and repositories. No macOS update
-behavior is changed.
-
-For developers, install GTK/VTE and the pinned Python dependencies, then run either the shared
-core in the terminal or the graphical host:
-
-```sh
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91
-python3 -m venv .venv
-.venv/bin/pip install --require-hashes -r requirements.lock
-.venv/bin/python main.py
-/usr/bin/python3 linux/host.py
-scripts/build_linux_deb.sh
-```
-
-The Linux host uses the system Python for GTK/VTE and starts the shared Textual core in its
-terminal widget. Direct `main.py` execution remains useful for development and tests.
+Secrets are kept in your keyring (GNOME Keyring, say), which has to be unlocked. Without one the
+app says so, and keeps no token: it never puts one in a file instead.
 
 ## Setting up
 
 The app opens on its setup screen until it has a token. `s` goes from the board to the setup
 and back. It has four parts.
 
-**1. The GitHub token.** At launch, if the app has no saved token, it checks for an authenticated
-GitHub CLI (`gh`) and uses its token if GitHub accepts it. The token is saved in the system secret
-store (Keychain on macOS, Secret Service on Linux). If `gh` is unavailable or not authenticated,
-press `t` and paste a token. A classic token needs the `repo` scope. A fine-grained token needs,
-on each repository, Pull requests (read), Contents (read) and Metadata (read), plus Webhooks
-(read and write) if you want webhooks; it sees the teams of one organization only.
+**1. The GitHub token.** Press `t` and paste one. It is checked with GitHub and then kept in
+your Keychain (on Linux, your keyring).
+
+- **If you use GitHub's command line, `gh`**, the token it has will do. Run this in a terminal,
+  and paste what it copies:
+
+  ```sh
+  gh auth token | pbcopy        # on Linux: gh auth token, and copy what it prints
+  ```
+
+  The app never runs `gh` itself. It has only the token you give it, and one you make it forget
+  (`f`) stays forgotten.
+- **A new classic token** needs the `repo` scope.
+- **A new fine-grained token** needs, on each repository, Pull requests (read), Contents (read)
+  and Metadata (read), plus Webhooks (read and write) if you want webhooks. It sees the teams of
+  one organization only.
 
 **2. The repositories.** Press `a` and type `owner/name` or paste the repository's address.
 Space shows or hides one on the board, and `b` names its long-lived branches (such as
@@ -492,15 +485,14 @@ say where they are.
 
 | what | where |
 |------|-------|
-| settings (source checkout) | checkout root `settings.json` |
-| repository list (source checkout) | checkout root `repos.json` |
-| logs (source checkout) | `logs/agent-frolic.log` |
-| settings and repository list (frozen Linux app) | `$XDG_CONFIG_HOME/agent-frolic` (default `~/.config/agent-frolic`) |
-| logs (frozen Linux app) | `$XDG_STATE_HOME/agent-frolic` (default `~/.local/state/agent-frolic`) |
-| settings and repository list (frozen macOS app) | `~/Library/Application Support/agent-frolic` |
-| logs (frozen macOS app) | `~/Library/Logs/agent-frolic` |
-| GitHub token, webhook secret, ngrok authtoken (macOS) | Keychain, under `agent-frolic` |
-| GitHub token, webhook secret, ngrok authtoken (Linux) | Secret Service, under `agent-frolic` |
+| settings | `~/Library/Application Support/agent-frolic/settings.json` |
+| your list of repositories | `~/Library/Application Support/agent-frolic/repos.json` |
+| log | `~/Library/Logs/agent-frolic/agent-frolic.log` |
+| GitHub token, webhook secret, ngrok authtoken | the macOS Keychain, under `agent-frolic` |
+
+On Linux the first two are in `~/.config/agent-frolic` and the log in
+`~/.local/state/agent-frolic` (or where `XDG_CONFIG_HOME` and `XDG_STATE_HOME` say), and the
+secrets are in your keyring, under the same name.
 
 The log records what was read and what changed, and why anything failed. It starts afresh
 past 2 MB and keeps the three before it.
@@ -522,21 +514,17 @@ read from the agent-grange on this computer, which keeps a question waiting unti
 Everything on the board is worked out from what was read; the board itself never talks to
 GitHub or to the grange.
 
-It is a Python program (Textual) running inside a native window. To run the shared core from
-source, create the pinned environment and run:
+It is a Python program (Textual) running inside a native window, one for the Mac and one for
+Linux. To run it from source:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install --require-hashes -r requirements.lock
+python3.14 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.lock
 .venv/bin/python main.py
-.venv/bin/python -m pytest        # offline tests; no real credentials or secret store
+.venv/bin/python -m pytest        # the tests: no network, no real Keychain
 ```
 
-On Linux, install the GTK/VTE host libraries (`python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91`)
-and start the desktop window with `/usr/bin/python3 linux/host.py`. Build its installable
-amd64 package with `scripts/build_linux_deb.sh`. `scripts/build_app.sh` builds the macOS app,
-and `scripts/release.sh` cuts a macOS release. A copy you build yourself does not update itself:
-only a macOS release carries the address of the updates.
+On Linux, add `-r requirements-linux.lock` to the second command. [DEVELOPMENT.md](DEVELOPMENT.md)
+has the rest: how the two systems are kept apart, building the apps, and releasing.
 
 ## License
 
@@ -549,4 +537,4 @@ The artwork has licenses of its own: the app icon's rooster is from
 The app has other people's programs inside it, each under its own license. The texts of
 [Sparkle](https://sparkle-project.org)'s and
 [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm)'s are in the app, beside its own:
-`LICENSE-Sparkle` and `LICENSE-SwiftTerm` in `Contents/Resources`.
+`LICENSE-Sparkle` and `LICENSE-SwiftTerm` in `Contents/Resources` of the Mac app.

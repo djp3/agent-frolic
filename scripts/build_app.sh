@@ -38,6 +38,7 @@ IDENTITY=${IDENTITY:--}
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
+scripts/check_python.sh "$PY"
 if [ "${SKIP_PYTHON:-0}" = 1 ] && [ -x dist/python/agent-frolic-core/agent-frolic-core ]; then
     step "python core: reusing dist/python/agent-frolic-core (SKIP_PYTHON=1)"
 else
@@ -80,8 +81,8 @@ step "icon"
 # cannot make again, and release.sh's check for uncommitted changes cannot see it. Going by
 # which file is newer is not enough: a copied or restored file keeps an old date.
 ICNS=macos/Resources/AppIcon.icns
-ICON=macos/Resources/icon.png              # the drawing at 1024 px
-ICON_SMALL=macos/Resources/icon-small.png  # the barn alone, for the 16 and 32 px sizes
+ICON=resources/icon.png                    # the drawing at 1024 px, which the Linux package uses too
+ICON_SMALL=resources/icon-small.png        # the barn alone, for the 16 and 32 px sizes
 scripts/render_icon.sh --check             # the two pictures are the drawings as they stand, or stop
 scripts/make_icon.sh "$ICON" "$ICON_SMALL" "$ICNS"
 

@@ -1,6 +1,12 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""GTK/VTE window for the shared Textual application core."""
+"""The Linux app's window: GTK around a VTE terminal, with the board (the shared Python core)
+running in it. It is the counterpart of macos/Sources, and does what that does: the window's
+title is the board's, the window closes when the board is quit, and a board that stopped on its
+own says so, where its log is, and how to start it again.
+
+It runs under the system's python3, which GTK's and VTE's bindings are made for, and so imports
+nothing of agent-frolic's: the core is another program, in a Python of its own."""
 from __future__ import annotations
 
 import os
@@ -8,7 +14,17 @@ import signal
 import sys
 from pathlib import Path
 
-STOP_WAIT_S = 2.0
+# The app's one name. Its desktop entry is the file of this name (GNOME and Wayland look for
+# it), and says it as its StartupWMClass, which docks on X11 match with the window's class.
+APP_ID = "net.djp3.agent-frolic"
+NAME = "agent-frolic"
+# How long a board that was asked to end may take before it is made to. It closes its tunnel,
+# over the network, and then gives its background jobs main.QUIT_GRACE_S. Cut short, it could
+# leave the tunnel open at ngrok, which lets an account have one, and the next start would fail.
+STOP_WAIT_S = 10.0
+# A move of the pointer to the first cell of the screen, with no button held, as a terminal
+# tells a program that asked for the pointer's moves.
+POINTER_GONE = b"\x1b[<35;1;1M"
 PTY_FLAGS_DEFAULT = 0
 
 
@@ -38,10 +54,11 @@ class CoreProcess:
         self.pending = False
         self.stopping = False
         self._stop_scheduled = False
+        self.terminal.connect("child-exited", self._child_exited)
 
     def start(self) -> None:
-        self.pending = True
-        self.terminal.connect("child-exited", self._child_exited)
+        """Start the core, or start it again after it has ended."""
+        self.pending, self.stopping, self._stop_scheduled = True, False, False
         self.terminal.spawn_async(
             self.pty_flags, None, self.command, None, 0, None, None, -1, None,
             self._spawned, None,
@@ -74,10 +91,12 @@ class CoreProcess:
             pass
         if not self._stop_scheduled:
             self._stop_scheduled = True
-            self.schedule(STOP_WAIT_S, self._kill_if_running)
+            asked = self.pid
+            self.schedule(STOP_WAIT_S, lambda: self._kill_if_running(asked))
 
-    def _kill_if_running(self) -> bool:
-        if self.pid is not None:
+    def _kill_if_running(self, asked: int) -> bool:
+        """End the core that was asked to stop and has not: not one started since."""
+        if self.pid == asked:
             try:
                 os.kill(self.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -97,6 +116,23 @@ def _paste_key(terminal, event, Gtk, Gdk) -> bool:
     return True
 
 
+def log_path(environ, home: Path, checkout: Path | None) -> Path:
+    """Where the core keeps its log, for the line that says it stopped: as apppaths.py has it."""
+    if checkout is not None:
+        return checkout / "logs" / "agent-frolic.log"
+    state = environ.get("XDG_STATE_HOME", "")
+    return (Path(state) if os.path.isabs(state) else home / ".local" / "state") / NAME / "agent-frolic.log"
+
+
+def stopped_text(status: int, log: Path) -> bytes:
+    """What the terminal says once the core has ended on its own. `status` is as the system
+    gives it: an exit code, or the signal that ended it."""
+    code = os.waitstatus_to_exitcode(status)
+    how = f"exited with code {code}" if code >= 0 else f"was ended by signal {-code}"
+    return (f"\r\n\x1b[31m  agent-frolic-core {how}\x1b[0m\r\n  details: {log}\r\n"
+            "  return starts the board again.\r\n").encode()
+
+
 def _version() -> str:
     for version_file in (Path(__file__).resolve().parent / "VERSION",
                          Path(__file__).resolve().parent.parent / "VERSION"):
@@ -113,58 +149,116 @@ def _show_error(Gtk, parent, error) -> None:
         flags=Gtk.DialogFlags.MODAL,
         message_type=Gtk.MessageType.ERROR,
         buttons=Gtk.ButtonsType.CLOSE,
-        text="Agent Frolic could not start",
+        text="agent-frolic could not start",
     )
     dialog.format_secondary_text(str(error))
     dialog.run()
     dialog.destroy()
 
 
-def run(command: list[str]) -> int:
+def run(command: list[str], log: Path, one_copy: bool = True) -> int:
+    """Open the window and stay until it is closed. With `one_copy`, only one of them runs: a
+    second start finds the first, has it come forward, and ends. Two would each save the whole
+    list of repositories from their own memory, and the one would undo what the other did."""
     import gi
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("Vte", "2.91")
-    from gi.repository import GLib, Gdk, Gtk, Vte
+    from gi.repository import Gio, GLib
 
-    Gtk.init(None)
-    window = Gtk.Window(title="Agent Frolic")
-    window.set_default_size(1100, 720)
-    terminal = Vte.Terminal()
-    terminal.connect("key-press-event", lambda term, event: _paste_key(term, event, Gtk, Gdk))
-    terminal.set_scrollback_lines(10000)
-    terminal.set_audible_bell(False)
-    window.add(terminal)
-    closing = False
+    # Before Gtk loads: the window's name is made from the program's, which is otherwise this
+    # script's file name, and no dock could tie that to the menu entry.
+    GLib.set_prgname(APP_ID)
+    from gi.repository import Gdk, Gtk, Vte
 
-    def child_exited(_status):
-        if not closing:
-            window.destroy()
-        Gtk.main_quit()
+    os.environ.setdefault("AGENT_FROLIC_VERSION", _version())
+    flags = Gio.ApplicationFlags.DEFAULT_FLAGS if one_copy else Gio.ApplicationFlags.NON_UNIQUE
+    app = Gtk.Application(application_id=APP_ID, flags=flags)
+    window = terminal = core = None
+    closing = again = stopped = False
+
+    def activate(_app):
+        """The app was started: for the first time, or again while it runs."""
+        nonlocal again
+        if window is None:
+            open_window()
+        elif closing:
+            again = True                               # its board is still ending: it opens again after that
+        else:
+            window.present()
+
+    def open_window():
+        nonlocal window, terminal, core
+        Gdk.set_program_class(APP_ID)
+        Gtk.Window.set_default_icon_name(NAME)
+        window = Gtk.ApplicationWindow(application=app, title=NAME)
+        window.set_default_size(1100, 720)
+        terminal = Vte.Terminal()
+        terminal.set_scrollback_lines(10000)
+        terminal.set_audible_bell(False)
+        window.add(terminal)
+        core = CoreProcess(terminal, command, on_exit=child_exited, on_error=spawn_failed,
+                           pty_flags=Vte.PtyFlags.DEFAULT)
+        terminal.connect("window-title-changed", title_changed)
+        terminal.connect("key-press-event", key_pressed)
+        terminal.connect("leave-notify-event", pointer_left)
+        window.connect("delete-event", close_window)
+        window.show_all()
+        GLib.idle_add(core.start)
+
+    def start_again():
+        terminal.reset(True, True)
+        core.start()
+
+    def title_changed(_terminal):
+        window.set_title(terminal.get_window_title() or NAME)
+
+    def key_pressed(_terminal, event):
+        nonlocal stopped
+        if stopped and event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            stopped = False
+            start_again()
+            return True
+        return _paste_key(terminal, event, Gtk, Gdk)
+
+    def pointer_left(_terminal, event):
+        """The board brings up the history of a pull request the pointer rests on, and hears
+        only of moves: one that goes out of the window would rest where it was last seen. It
+        is told of one more, to the edge, where it shows none. (The Mac's window does so too:
+        PointerLeaving.) Not while a button is held, when the pointer is still the board's."""
+        if event.mode == Gdk.CrossingMode.NORMAL and core.pid is not None:
+            terminal.feed_child(POINTER_GONE)
+        return False
+
+    def child_exited(status):
+        nonlocal closing, again, stopped
+        if closing and again:
+            closing = again = False
+            start_again()
+            window.present()
+        elif closing or status == 0:                   # the window was closed, or q pressed on the board
+            app.quit()
+        else:
+            stopped = True
+            terminal.feed(stopped_text(status, log))
 
     def spawn_failed(error):
         _show_error(Gtk, window, error)
-        Gtk.main_quit()
-
-    core = CoreProcess(terminal, command, on_exit=child_exited, on_error=spawn_failed,
-                       pty_flags=Vte.PtyFlags.DEFAULT)
+        app.quit()
 
     def close_window(_window, _event):
         nonlocal closing
         closing = True
         if core.pid is None and not core.pending:
-            Gtk.main_quit()
+            app.quit()
         else:
+            window.hide()                              # at once: the board ends out of sight
             core.stop()
         return True
 
-    window.connect("delete-event", close_window)
-    window.show_all()
-    os.environ.setdefault("AGENT_FROLIC_VERSION", _version())
-    GLib.idle_add(core.start)
-    Gtk.main()
-    return 0
+    app.connect("activate", activate)
+    return app.run(None)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -172,7 +266,10 @@ def main(argv: list[str] | None = None) -> int:
     command = args or source_command()
     if not command or not command[0]:
         raise SystemExit("agent-frolic: core command is empty")
-    return run(command)
+    # From a checkout the window is one of its own beside the installed app's, and keeps its
+    # files next to the code.
+    checkout = None if args else Path(__file__).resolve().parent.parent
+    return run(command, log_path(os.environ, Path.home(), checkout), one_copy=checkout is None)
 
 
 if __name__ == "__main__":

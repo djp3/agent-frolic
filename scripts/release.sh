@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Cut a release of the Mac app and publish it where Sparkle looks for it.
+# Cut a release: the Mac app, published where Sparkle looks for it, and the Linux package.
 #
 #   scripts/release.sh               # build, notarize, publish
 #   DRY_RUN=1 scripts/release.sh     # build, zip and write the appcast into dist/, then stop:
@@ -10,7 +10,8 @@
 # Reads VERSION, builds dist/agent-frolic.app signed with a Developer ID from the packages in
 # requirements.lock (a new venv, hash-checked: scripts/locked_venv.sh), notarizes and
 # staples it, zips it, writes a Sparkle appcast, tags v<VERSION>, and creates the GitHub
-# release with the zip and appcast.xml attached. Two things are signed with the
+# release with the zip and appcast.xml attached. Then it has the Linux package built from that
+# tag on GitHub, and waits until the release carries it (scripts/attach_deb.sh). Two things are signed with the
 # agent-frolic EdDSA key: the zip, and the appcast itself, which says which zip is the
 # update and what its notes are. The app asks for both (SURequireSignedFeed and
 # SUVerifyUpdateBeforeExtraction in macos/Info.plist), so whoever could change what GitHub
@@ -210,3 +211,7 @@ if ! gh release create "$TAG" --repo "$REPO" --title "agent-frolic $VERSION" --g
 fi
 echo
 echo "released: https://github.com/$REPO/releases/tag/$TAG"
+
+step "linux package"
+scripts/attach_deb.sh "$TAG" \
+    || die "the Mac app of $TAG is out, but the release has no Linux package yet. Try again with: scripts/attach_deb.sh $TAG"

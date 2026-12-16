@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-The agents the team has at work, read from the agent-grange on this Mac.
+The agents the team has at work, read from the agent-grange on this computer.
 
 agent-farm watches the agents on one Mac and reports them to that Mac's agent-grange; the
 granges of a team pass what they know to each other. So the grange here can answer for the
@@ -9,7 +9,7 @@ whole team, and it answers this machine alone: the question below goes to 127.0.
 nowhere else, whatever the settings say.
 
   • ONE QUESTION. GET /v1/agents?after=<cursor>&wait=<seconds>. The answer is always the
-    whole picture: every grange now live, this Mac's first, each with the agents its farm
+    whole picture: every grange now live, this computer's first, each with the agents its farm
     last reported (owner, name, state). There are no deltas: a new answer replaces the last.
     Only what the app shows is read from it: the ages and the restart count are left be.
   • HELD UNTIL SOMETHING CHANGES. Each answer has a cursor. Asked again with that cursor
@@ -35,7 +35,7 @@ nowhere else, whatever the settings say.
     so the app must be able to leave without waiting for it: `stop` gives it up.
 
 Nothing here knows about pull requests or the screen. No secret is involved: the grange
-answers anyone on this Mac.
+answers anyone on this computer.
 """
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import desktop
 from cleantext import clean
 
 log = logging.getLogger("agent_frolic.grange")
@@ -74,7 +75,7 @@ LOGIN = re.compile(r"[A-Za-z0-9](?:[-_]?[A-Za-z0-9]){0,38}")
 
 
 def now() -> float:
-    """The clock the watch counts on: one that stands still while the Mac sleeps, so that a
+    """The clock the watch counts on: one that stands still while the computer sleeps, so that a
     minute of silence is a minute awake."""
     return time.monotonic()
 
@@ -101,11 +102,11 @@ class Farm:
 @dataclass(frozen=True)
 class Reading:
     cursor: int
-    grange: str                   # this Mac's grange
+    grange: str                   # this computer's grange
     granges: tuple[Farm, ...]
 
     def reported(self) -> list[Reported]:
-        """Every agent of every grange, this Mac's first, in the order they were reported."""
+        """Every agent of every grange, this computer's first, in the order they were reported."""
         return [agent for farm in self.granges for agent in farm.agents]
 
 
@@ -144,7 +145,8 @@ def parse(data: object) -> Reading:
     data = clean(data)
     cursor = data.get("cursor") if isinstance(data, dict) else None
     if isinstance(cursor, bool) or not isinstance(cursor, int):
-        raise GrangeError("trouble", "The agent-grange on this Mac answered with something that is not its picture.")
+        raise GrangeError("trouble", f"The agent-grange on {desktop.here()} answered with something that is "
+                                     "not its picture.")
     farms = []
     for entry in data.get("granges") if isinstance(data.get("granges"), list) else []:
         its_id = _text(entry.get("grange")) if isinstance(entry, dict) else None
@@ -163,7 +165,7 @@ def parse(data: object) -> Reading:
 
 
 class Grange:
-    """The grange on this Mac, asked one question at a time. `close` gives up a question
+    """The grange on this computer, asked one question at a time. `close` gives up a question
     that is being held, from another thread, so that the app need not wait for it to leave."""
 
     def __init__(self, port: int = PORT) -> None:
@@ -195,10 +197,10 @@ class Grange:
             raise
         except ConnectionRefusedError:
             raise self._gone() or GrangeError(
-                "down", f"No agent-grange is running on this Mac (port {self.port}).", RETRY_DOWN) from None
+                "down", f"No agent-grange is running on {desktop.here()} (port {self.port}).", RETRY_DOWN) from None
         except (OSError, http.client.HTTPException) as e:
             raise self._gone() or GrangeError(
-                "trouble", f"The agent-grange on this Mac did not answer ({type(e).__name__}).") from None
+                "trouble", f"The agent-grange on {desktop.here()} did not answer ({type(e).__name__}).") from None
         finally:
             with self._lock:
                 self._sock = None
@@ -209,7 +211,8 @@ class Grange:
         if given_up is not None:          # `close` has been called
             raise given_up
         if len(body) > MOST_BYTES:
-            raise GrangeError("trouble", "The agent-grange on this Mac answered with more than a picture holds.")
+            raise GrangeError("trouble", f"The agent-grange on {desktop.here()} answered with more than a "
+                                         "picture holds.")
         try:
             try:
                 data = json.loads(body)
@@ -219,13 +222,14 @@ class Grange:
                 asked = _seconds(_number(again))
                 raise out_of_date(data, RETRY_DOWN if asked is None else min(max(asked, 1.0), RETRY_MOST))
             if status != 200:
-                raise GrangeError("trouble", f"The agent-grange on this Mac refused the question (HTTP {status}).")
+                raise GrangeError("trouble", f"The agent-grange on {desktop.here()} refused the question "
+                                             f"(HTTP {status}).")
             return parse(data)
         except GrangeError:
             raise
         except Exception as e:            # an answer nested deeper than can be read, say: it is
             raise GrangeError(            # trouble like any other, not a failure of this app's
-                "trouble", f"The agent-grange on this Mac answered with something that cannot be read "
+                "trouble", f"The agent-grange on {desktop.here()} answered with something that cannot be read "
                            f"({type(e).__name__}).") from None
 
     def close(self) -> None:
@@ -268,7 +272,7 @@ def out_of_date(data: object, retry: float = RETRY_DOWN) -> GrangeError:
     words are from outside, as an agent's name is: cleaned, and held to a field's length."""
     data = clean(data) if isinstance(data, dict) else {}
     why, fix = _text(data.get("summary")) or "", _text(data.get("fix")) or ""
-    said = "The agent-grange on this Mac is out of date and answers nothing until it is updated"
+    said = f"The agent-grange on {desktop.here()} is out of date and answers nothing until it is updated"
     said += f": {why}." if why else "."
     if fix:
         said += f" To update it, in its folder: {fix}"
@@ -282,7 +286,7 @@ class Watch(threading.Thread):
     to be believed any longer. All three are called on this thread.
 
     That minute is kept here and nowhere else. It runs from the first failure after an
-    answer, on the clock that stands still while the Mac sleeps, and when it ends the
+    answer, on the clock that stands still while the computer sleeps, and when it ends the
     grange is asked once more before anything is said: so a question is always due at
     its end, whatever the failures before it asked to wait.
 
@@ -366,7 +370,7 @@ class Watch(threading.Thread):
             raise
         except Exception as e:
             log.exception("asking the agent-grange failed")
-            raise GrangeError("trouble", f"Asking the agent-grange on this Mac failed ({type(e).__name__}).",
+            raise GrangeError("trouble", f"Asking the agent-grange on {desktop.here()} failed ({type(e).__name__}).",
                               RETRY_DOWN) from None
 
     def stop(self) -> None:

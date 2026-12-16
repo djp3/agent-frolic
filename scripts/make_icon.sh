@@ -4,9 +4,9 @@
 # Write the agent-frolic app icon as an .icns.
 #     usage: scripts/make_icon.sh <icon.png> <icon-small.png> <out.icns>
 #
-# The icon is drawn in macos/Resources/icon.svg: agent-farm's rooster in front of a barn that
+# The icon is drawn in resources/icon.svg: agent-farm's rooster in front of a barn that
 # is half raised, with a weathervane, on the dark rounded square agent-farm's icon also sits
-# on (a frolic is an Amish barn raising). macos/Resources/icon.png is that drawing at 1024 px,
+# on (a frolic is an Amish barn raising). resources/icon.png is that drawing at 1024 px,
 # margin and rounded square included. At 16 and 32 px the whole scene runs together, so those
 # two sizes are made from a second drawing, the barn alone (icon-small.svg, icon-small.png).
 # This only scales the two pictures to the sizes an .icns holds, with the tools every Mac has
@@ -25,7 +25,7 @@ fail() { echo "make_icon: $*" >&2; exit 1; }
 # so it is not a matter of how this is used.
 check() {
     local picture=$1 wide high
-    [ -f "$picture" ] || fail "there is no $picture (the icon is made from the drawings at 1024 px, in macos/Resources)"
+    [ -f "$picture" ] || fail "there is no $picture (the icon is made from the drawings at 1024 px, in resources)"
     # A PNG by its first bytes, not by its name, which is all sips goes by. Given a drawing
     # itself (icon.svg), sips would scale what the system's SVG renderer makes of it: no rooster
     # (it cannot load the picture beside the drawing), no shadows, and no word that anything is wrong.

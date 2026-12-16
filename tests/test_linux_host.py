@@ -3,9 +3,17 @@
 """The GTK/VTE host starts and stops the shared Python core."""
 import signal
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import pytest
+
 import linux.host as host
+import main
+from board import Board
+from linux_desktop import LinuxDesktop
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class FakeTerminal:
@@ -112,6 +120,23 @@ def test_a_core_that_does_not_exit_is_killed_after_the_grace_period(monkeypatch)
     assert signals == [(1234, signal.SIGTERM), (1234, signal.SIGKILL)]
 
 
+def test_a_core_started_since_is_not_the_one_that_is_killed(monkeypatch):
+    """The wait for the one before may still be running when the app was opened again."""
+    terminal, scheduler, signals = FakeTerminal(), FakeScheduler(), []
+    monkeypatch.setattr(host.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    core = host.CoreProcess(terminal, ["core"], on_exit=lambda status: None, on_error=lambda error: None,
+                            schedule=scheduler.call_later)
+    core.start()
+    core.stop()
+    terminal.handlers["child-exited"](terminal, 0)
+    core.start()
+    core.pid = 5678                                            # the new one
+    scheduler.callbacks[0][1]()
+    assert signals == [(1234, signal.SIGTERM)] and not core.stopping
+    core.stop()
+    assert signals[1:] == [(5678, signal.SIGTERM)] and len(scheduler.callbacks) == 2
+
+
 def test_spawn_failure_is_reported_without_claiming_a_child_started():
     failure = RuntimeError("could not spawn")
     terminal = FakeTerminal(error=failure)
@@ -123,59 +148,223 @@ def test_spawn_failure_is_reported_without_claiming_a_child_started():
     assert errors == [failure] and core.pid is None
 
 
-def test_gui_host_pastes_from_control_v_and_control_shift_v(monkeypatch):
+# ---- the window, with GTK stood in for (test_linux_window.py opens a real one) -----------
+
+class Window:
+    icon = None
+
+    def __init__(self, application, title):
+        self.title, self.handlers, self.presented, self.on_screen = title, {}, 0, False
+
+    def set_title(self, title):
+        self.title = title
+
+    def connect(self, name, callback):
+        self.handlers[name] = callback
+
+    def present(self):
+        self.presented += 1
+        self.on_screen = True
+
+    def show_all(self):
+        self.on_screen = True
+
+    def hide(self):
+        self.on_screen = False
+
+    set_default_size = add = lambda self, *args: None
+
+    @staticmethod
+    def set_default_icon_name(name):
+        Window.icon = name
+
+
+CONTROL, SHIFT, RETURN = 4, 1, 0xff0d
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """The window as host.run() opens it, up to the point where GTK takes over."""
     terminal = FakeTerminal()
-    terminal.paste_count = 0
-    terminal.set_scrollback_lines = lambda *_args: None
-    terminal.set_audible_bell = lambda *_args: None
-    terminal.paste_clipboard = lambda: setattr(terminal, "paste_count", terminal.paste_count + 1)
+    terminal.pasted, terminal.said, terminal.resets, terminal.name = 0, b"", 0, ""
+    terminal.set_scrollback_lines = terminal.set_audible_bell = lambda *args: None
+    terminal.paste_clipboard = lambda: setattr(terminal, "pasted", terminal.pasted + 1)
+    terminal.feed = lambda data: setattr(terminal, "said", terminal.said + data)
+    terminal.reset = lambda *args: setattr(terminal, "resets", terminal.resets + 1)
+    terminal.get_window_title = lambda: terminal.name
+    terminal.told = []
+    terminal.feed_child = terminal.told.append
+    windows, order, quits, starts = [], [], [], []
 
-    class Window:
-        def __init__(self, **_kwargs):
-            pass
+    def window(application, title):
+        windows.append(Window(application, title))
+        return windows[-1]
 
-        def set_default_size(self, *_args):
-            pass
+    class Application:
+        def __init__(self, application_id, flags):
+            order.append(("app", application_id, flags))
 
-        def add(self, _terminal):
-            pass
+        def connect(self, name, callback):
+            assert name == "activate"
+            starts.append(lambda: callback(self))
 
-        def connect(self, *_args):
-            pass
+        def run(self, args):
+            starts[0]()
+            return 0
 
-        def show_all(self):
-            pass
+        def quit(self):
+            quits.append(True)
 
-        def destroy(self):
-            pass
-
-    control, shift = 4, 1
-    gtk = SimpleNamespace(
-        init=lambda _args: None,
-        Window=Window,
-        main=lambda: None,
-        main_quit=lambda: None,
-        accelerator_get_default_mod_mask=lambda: control | shift,
-    )
-    gdk = SimpleNamespace(KEY_v=118, KEY_V=86,
-                          ModifierType=SimpleNamespace(CONTROL_MASK=control, SHIFT_MASK=shift))
-    vte = SimpleNamespace(Terminal=lambda: terminal,
-                          PtyFlags=SimpleNamespace(DEFAULT=0))
-    glib = SimpleNamespace(idle_add=lambda *_args: None, timeout_add=lambda *_args: None)
-    gi = ModuleType("gi")
-    required_versions = []
-    gi.require_version = lambda *args: required_versions.append(args)
-    repository = ModuleType("gi.repository")
-    repository.GLib, repository.Gtk, repository.Gdk, repository.Vte = glib, gtk, gdk, vte
+    gtk = SimpleNamespace(Application=Application, ApplicationWindow=window, Window=Window,
+                          accelerator_get_default_mod_mask=lambda: CONTROL | SHIFT)
+    gio = SimpleNamespace(ApplicationFlags=SimpleNamespace(DEFAULT_FLAGS="one copy", NON_UNIQUE="any number"))
+    gdk = SimpleNamespace(KEY_v=118, KEY_V=86, KEY_Return=RETURN, KEY_KP_Enter=0xff8d,
+                          set_program_class=lambda name: order.append(("class", name)),
+                          CrossingMode=SimpleNamespace(NORMAL=0, GRAB=1),
+                          ModifierType=SimpleNamespace(CONTROL_MASK=CONTROL, SHIFT_MASK=SHIFT))
+    vte = SimpleNamespace(Terminal=lambda: terminal, PtyFlags=SimpleNamespace(DEFAULT=0))
+    glib = SimpleNamespace(idle_add=lambda callback: callback(), timeout_add=lambda *args: None,
+                           set_prgname=lambda name: order.append(("program", name)))
+    gi, repository = ModuleType("gi"), ModuleType("gi.repository")
+    gi.require_version = lambda *args: None
+    repository.Gio, repository.GLib, repository.Gtk, repository.Gdk, repository.Vte = gio, glib, gtk, gdk, vte
     monkeypatch.setitem(sys.modules, "gi", gi)
     monkeypatch.setitem(sys.modules, "gi.repository", repository)
+    monkeypatch.setenv("AGENT_FROLIC_VERSION", "9.9.9")
+    assert host.run(["core"], Path("/logs/agent-frolic.log")) == 0
+    signals = []
+    monkeypatch.setattr(host.os, "kill", lambda pid, sig: signals.append(sig))
+    return SimpleNamespace(terminal=terminal, window=windows[0], windows=windows, order=order, quits=quits,
+                           signals=signals, start=starts[0],
+                           close=lambda: windows[0].handlers["delete-event"](windows[0], None),
+                           press=lambda key, state=0: terminal.handlers["key-press-event"](
+                               terminal, SimpleNamespace(keyval=key, state=state)),
+                           ends=lambda status: terminal.handlers["child-exited"](terminal, status))
 
-    host.run(["core"])
 
-    assert ("Gdk", "3.0") in required_versions
-    handler = terminal.handlers.get("key-press-event")
-    assert callable(handler)
-    assert handler(terminal, SimpleNamespace(keyval=gdk.KEY_v, state=control)) is True
-    assert handler(terminal, SimpleNamespace(keyval=gdk.KEY_V, state=control | shift)) is True
-    assert handler(terminal, SimpleNamespace(keyval=ord("x"), state=control | shift)) is False
-    assert terminal.paste_count == 2
+def test_control_v_and_control_shift_v_paste(opened):
+    assert opened.press(118, CONTROL) is True and opened.press(86, CONTROL | SHIFT) is True
+    assert opened.press(ord("x"), CONTROL | SHIFT) is False and opened.press(RETURN) is False
+    assert opened.terminal.pasted == 2
+
+
+def test_the_window_and_its_menu_entry_share_one_name(opened):
+    """A dock ties a running window to its menu entry by the entry's file name (GNOME, Wayland)
+    or its StartupWMClass (X11). The window's is made from the program's name, which must be
+    set before GTK starts: it was this script's, host.py."""
+    assert opened.order == [("program", host.APP_ID), ("app", host.APP_ID, "one copy"), ("class", host.APP_ID)]
+    entry, = (ROOT / "linux").glob("*.desktop")
+    assert entry.name == f"{host.APP_ID}.desktop"
+    fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
+    assert fields["StartupWMClass"] == host.APP_ID and fields["Icon"] == host.NAME == Window.icon
+
+
+def test_the_board_is_told_when_the_pointer_leaves_the_window(opened):
+    """It heard only of moves: the history of the pull request the pointer was last seen on came
+    up over the board two seconds after the pointer had gone."""
+    leave = opened.terminal.handlers["leave-notify-event"]
+    assert leave(opened.terminal, SimpleNamespace(mode=1)) is False and opened.terminal.told == []     # a button held
+    assert leave(opened.terminal, SimpleNamespace(mode=0)) is False
+    assert opened.terminal.told == [host.POINTER_GONE]
+    opened.ends(1 << 8)                                        # no board: nothing to tell
+    leave(opened.terminal, SimpleNamespace(mode=0))
+    assert len(opened.terminal.told) == 1
+
+
+def test_what_the_board_is_told_then_is_a_move_to_a_cell_where_it_shows_no_history():
+    """As Textual reads it, and as the board takes a pointer there."""
+    from textual import events
+    from textual._xterm_parser import XTermParser
+    move, = XTermParser().feed(host.POINTER_GONE.decode())
+    assert isinstance(move, events.MouseMove) and (move.x, move.y, move.button) == (0, 0, 0)
+    assert Board.under(SimpleNamespace(), 0, 0) is None
+
+
+def test_the_windows_title_is_the_boards_as_on_the_mac(opened):
+    assert opened.window.title == "agent-frolic"
+    opened.terminal.name = "🐓 agent-frolic v9.9.9 🔨"
+    opened.terminal.handlers["window-title-changed"](opened.terminal)
+    assert opened.window.title == "🐓 agent-frolic v9.9.9 🔨"
+    opened.terminal.name = ""                                  # handed back, as the board ends
+    opened.terminal.handlers["window-title-changed"](opened.terminal)
+    assert opened.window.title == "agent-frolic"
+
+
+def test_the_window_closes_when_the_board_is_quit(opened):
+    opened.ends(0)
+    assert opened.quits == [True] and opened.terminal.said == b""
+
+
+@pytest.mark.parametrize("status, how", [(1 << 8, "exited with code 1"), (signal.SIGSEGV, "was ended by signal 11")])
+def test_a_board_that_stopped_on_its_own_says_so_and_return_starts_it_again(opened, status, how):
+    """The window closed with it, and nothing said why."""
+    opened.terminal.spawn = None
+    opened.ends(status)
+    said = opened.terminal.said.decode()
+    assert how in said and "details: /logs/agent-frolic.log" in said and "return starts the board again" in said
+    assert opened.quits == [] and opened.terminal.spawn is None
+    assert opened.press(RETURN) is True
+    assert opened.terminal.spawn[2] == ["core"] and opened.terminal.resets == 1         # started, on a clean screen
+    assert opened.press(RETURN) is False                                                # the board's own key again
+    opened.ends(0)
+    assert opened.quits == [True]
+
+
+def test_a_window_with_a_stopped_board_can_be_closed(opened):
+    opened.ends(1 << 8)
+    opened.close()
+    assert opened.quits == [True]
+
+
+def test_the_window_goes_as_it_is_closed_and_the_board_has_the_time_it_takes_to_end(opened):
+    """It had two seconds, and gives its background jobs three alone, after its tunnel is closed:
+    made to end before that, it could leave the tunnel open."""
+    assert opened.window.on_screen
+    opened.close()
+    assert not opened.window.on_screen and opened.signals == [signal.SIGTERM] and opened.quits == []
+    opened.ends(0)
+    assert opened.quits == [True]
+    assert host.STOP_WAIT_S >= main.QUIT_GRACE_S + 5
+
+
+def test_starting_the_app_again_brings_its_window_forward(opened):
+    """A second copy ran beside the first, and each saved the list of repositories whole from its
+    own memory: one undid what the other had done."""
+    opened.terminal.spawn = None
+    opened.start()
+    assert len(opened.windows) == 1 and opened.window.presented == 1 and opened.terminal.spawn is None
+
+
+def test_the_app_started_while_its_window_is_closing_opens_again_once_the_board_has_ended(opened):
+    """The start finds the copy that is ending. It would end with it, and nothing would open."""
+    opened.close()
+    opened.terminal.spawn = None
+    opened.start()
+    assert opened.signals == [signal.SIGTERM] and opened.terminal.spawn is None and opened.quits == []
+    opened.ends(0)
+    assert opened.quits == [] and opened.terminal.spawn[2] == ["core"] and opened.window.on_screen
+    opened.close()                                             # and that one closes as any other
+    opened.ends(0)
+    assert opened.signals == [signal.SIGTERM] * 2 and opened.quits == [True]
+
+
+def test_a_window_from_a_checkout_is_one_of_its_own(monkeypatch):
+    """Trying a change would bring the installed app forward instead."""
+    ran = []
+    monkeypatch.setattr(host, "run", lambda command, log, one_copy: ran.append((command, log, one_copy)) or 0)
+    assert host.main([]) == 0 and host.main(["/usr/lib/agent-frolic/core"]) == 0
+    assert [(command, one_copy) for command, _, one_copy in ran] == [
+        (host.source_command(), False), (["/usr/lib/agent-frolic/core"], True)]
+    assert ran[0][1] == ROOT / "logs" / "agent-frolic.log"
+
+
+def test_the_log_it_names_is_the_one_the_core_keeps(tmp_path, monkeypatch):
+    """The window runs under another Python and cannot ask the core's modules."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for state in (None, str(tmp_path / "state"), "not/absolute"):
+        environ = {} if state is None else {"XDG_STATE_HOME": state}
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        for name, value in environ.items():
+            monkeypatch.setenv(name, value)
+        assert host.log_path(environ, tmp_path, None) == LinuxDesktop().app_log_dir("agent-frolic") / "agent-frolic.log"
+    assert host.log_path({}, tmp_path, tmp_path / "checkout") == tmp_path / "checkout" / "logs" / "agent-frolic.log"

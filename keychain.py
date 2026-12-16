@@ -1,9 +1,11 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-The secrets agent-frolic holds, kept in the macOS Keychain and nowhere else.
+The secrets agent-frolic holds, kept in the system's own store for them and nowhere else: the
+Keychain on the Mac, the Secret Service (GNOME Keyring, say) on Linux. Which one is the
+platform's to say (desktop.py). The notes below on why and how are the Mac's.
 
-There are three, all under the Keychain service "agent-frolic":
+There are three, all under the service "agent-frolic":
 
   • github-token      the GitHub token the user pasted
   • webhook-secret    made here; GitHub signs every webhook delivery with it
@@ -28,7 +30,8 @@ from __future__ import annotations
 
 import logging
 import secrets as _random
-import sys
+
+import desktop
 
 log = logging.getLogger("agent_frolic.keychain")
 
@@ -40,34 +43,22 @@ NAMES = (GITHUB_TOKEN, WEBHOOK_SECRET, NGROK_AUTHTOKEN)
 
 
 class KeychainError(Exception):
-    """The platform secret store could not be read or written. The message never contains a secret."""
+    """The store could not be read or written. The message never contains a secret."""
 
 
 def store_name() -> str:
-    if sys.platform == "darwin":
-        return "Keychain"
-    if sys.platform == "linux":
-        return "Secret Service"
-    return "system keyring"
+    """What the window calls the place secrets are kept in: "Keychain" on the Mac."""
+    return desktop.current().secret_store
 
 
 _backend = None
 
 
 def backend():
-    """The store behind get / put / forget. Select OS-managed secret storage explicitly
-    where the app is supported; Linux must never fall back to a plaintext keyring."""
+    """The store behind get / put / forget: this system's own (Desktop.secrets)."""
     global _backend
     if _backend is None:
-        if sys.platform == "darwin":
-            from keyring.backends import macOS
-            _backend = macOS.Keyring()
-        elif sys.platform == "linux":
-            from keyring.backends import SecretService
-            _backend = SecretService.Keyring()
-        else:
-            import keyring
-            _backend = keyring.get_keyring()
+        _backend = desktop.current().secrets()
     return _backend
 
 

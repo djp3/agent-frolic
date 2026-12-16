@@ -39,7 +39,7 @@ def test_a_credits_folder_that_lacks_a_license_text_is_not_whole(tmp_path):
 
 def test_the_readme_lists_every_piece_of_artwork_and_every_license_text():
     readme = (CREDITS / "README.txt").read_text()
-    tracked = subprocess.run(["git", "ls-files", "macos/Resources"], cwd=ROOT, capture_output=True, text=True,
+    tracked = subprocess.run(["git", "ls-files", "resources"], cwd=ROOT, capture_output=True, text=True,
                              timeout=30).stdout.split()
     assert tracked                                               # the artwork the repository carries
     for path in tracked:
@@ -52,7 +52,7 @@ def test_the_rooster_is_the_file_the_credits_say_it_is():
     """Pinned to the commit it came from, in the source's own words, with its checksum: so
     the claim can be checked again later, and a swapped image does not go unnoticed."""
     readme = (CREDITS / "README.txt").read_text()
-    rooster = hashlib.sha256((ROOT / "macos" / "Resources" / "rooster.png").read_bytes()).hexdigest()
+    rooster = hashlib.sha256((ROOT / "resources" / "rooster.png").read_bytes()).hexdigest()
     assert rooster in readme
     assert "d6a792cb12e3eb7224f4fbf13173a0dded455651" in readme          # a commit, not a branch that moves
     said = " ".join(readme.split())
@@ -64,7 +64,7 @@ def test_where_the_artwork_came_from_and_how_it_is_rendered_are_each_said_in_one
     """Said in three places, they had already begun to differ. The credits say where the
     artwork came from; scripts/render_icon.sh says how a drawing becomes its picture; the
     drawings and the other scripts point to those two."""
-    resources = ROOT / "macos" / "Resources"
+    resources = ROOT / "resources"
     others = [resources / "icon.svg", resources / "icon-small.svg", ROOT / "scripts" / "make_icon.sh",
               ROOT / "scripts" / "build_app.sh"]
     for path in others:

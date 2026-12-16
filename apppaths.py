@@ -4,11 +4,12 @@
 Where agent-frolic keeps its own files.
 
 Run from a checkout (`python main.py`) everything stays next to the code: logs/,
-settings.json and repos.json, all of them ignored by git. Run as the bundled macOS or Linux app
-(PyInstaller sets sys.frozen), files go to the operating system's user data directories:
-Application Support and Logs on macOS, XDG config and state directories on Linux.
+settings.json and repos.json, all of them ignored by git. Run as the packaged app (PyInstaller
+sets sys.frozen) the code is read-only, so the platform says where they go (desktop.py): on the
+Mac ~/Library/Logs/agent-frolic and ~/Library/Application Support/agent-frolic, on Linux the
+XDG state and config folders.
 
-Secrets are in neither place: they live in the operating system's secret store (see keychain.py).
+Secrets are in neither place: they live in the system's own store for them (see keychain.py).
 """
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ import os
 import sys
 from pathlib import Path
 
+import desktop
+
 log = logging.getLogger("agent_frolic.files")
 
 APP_NAME = "agent-frolic"
@@ -25,26 +28,25 @@ FROZEN = bool(getattr(sys, "frozen", False))
 CODE_DIR = Path(__file__).resolve().parent
 
 
-def _xdg_home(name: str, fallback: str) -> Path:
-    value = os.environ.get(name)
-    path = Path(value).expanduser() if value else Path.home() / fallback
-    return path if path.is_absolute() else Path.home() / fallback
-
-
 def log_dir() -> Path:
-    if not FROZEN:
-        return CODE_DIR / "logs"
-    if sys.platform == "linux":
-        return _xdg_home("XDG_STATE_HOME", ".local/state") / APP_NAME
-    return Path.home() / "Library" / "Logs" / APP_NAME
+    if FROZEN:
+        return desktop.current().app_log_dir(APP_NAME)
+    return CODE_DIR / "logs"
 
 
 def data_dir() -> Path:
-    if not FROZEN:
-        return CODE_DIR
-    if sys.platform == "linux":
-        return _xdg_home("XDG_CONFIG_HOME", ".config") / APP_NAME
-    return Path.home() / "Library" / "Application Support" / APP_NAME
+    if FROZEN:
+        return desktop.current().app_data_dir(APP_NAME)
+    return CODE_DIR
+
+
+def make_folder(folder: Path) -> None:
+    """Make a folder the app keeps its files in, and any above it that are missing, for their
+    user alone: what is kept there names private repositories. The XDG rules ask for as much
+    of their folders on Linux, where a home may be open to the computer's other users; on the
+    Mac ~/Library is closed to them already. A folder that is there stays as it is."""
+    for missing in reversed([path for path in (folder, *folder.parents) if not path.exists()]):
+        missing.mkdir(mode=0o700, exist_ok=True)
 
 
 def write_json(path: Path, data: object) -> bool:
@@ -54,7 +56,7 @@ def write_json(path: Path, data: object) -> bool:
     has in memory. Returns whether it was saved."""
     tmp = path.with_suffix(".tmp")
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(path.parent)
         with open(tmp, "w") as f:
             f.write(json.dumps(data, indent=2) + "\n")
             f.flush()
@@ -71,8 +73,8 @@ def write_json(path: Path, data: object) -> bool:
 
 
 def app_version() -> str:
-    """The release number without a leading v, or "" if unknown. A desktop host can pass
-    its bundle version in AGENT_FROLIC_VERSION; a run from a checkout reads VERSION."""
+    """The release number without a leading v, or "" if unknown. The window around the
+    board passes its own in AGENT_FROLIC_VERSION; a run from a checkout reads VERSION."""
     v = os.environ.get("AGENT_FROLIC_VERSION", "").strip()
     if not v:
         try:

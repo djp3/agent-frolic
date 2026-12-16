@@ -9,14 +9,16 @@ import urllib.request
 import pytest
 import truststore
 
+import desktop
 import grange
 import keychain
 import main
+import mac_desktop
 from standins import FakeBrowser, FakeClipboard, FakeGitHub, FakeGrange, FakePulls, FakeTunnel
 
 
 class MemoryKeychain:
-    """Stands in for the macOS Keychain."""
+    """Stands in for the store secrets are kept in."""
 
     def __init__(self):
         self.items = {}
@@ -29,6 +31,14 @@ class MemoryKeychain:
 
     def delete_password(self, service, name):
         del self.items[(service, name)]
+
+
+@pytest.fixture(autouse=True)
+def one_platform(monkeypatch):
+    """The shared code is tested as it is on the Mac, whichever system the tests run on, so that
+    what it says on screen can be written down in them. What differs on Linux is tested in
+    test_linux_desktop.py, and the choice between the two in test_desktop.py."""
+    monkeypatch.setattr(desktop, "current", mac_desktop.MacDesktop)
 
 
 @pytest.fixture(autouse=True)
@@ -56,8 +66,6 @@ def stand_ins(monkeypatch):
     FakePulls.asked_alone, FakePulls.alone_costs, FakePulls.alone_broken, FakePulls.more = [], {}, {}, {}
     monkeypatch.setattr(main, "fetch_pulls", FakePulls.fetch)
     monkeypatch.setattr(main, "fetch_pull", FakePulls.fetch_one)
-    which = main.shutil.which
-    monkeypatch.setattr(main.shutil, "which", lambda command: None if command == "gh" else which(command))
     monkeypatch.setattr(main, "GitHub", FakeGitHub)
     monkeypatch.setattr(main, "Tunnel", FakeTunnel)
     monkeypatch.setattr(main, "wait_reachable", lambda url, nonce, **how: True)
@@ -90,7 +98,7 @@ def no_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def ssl_as_it_was():
-    """main() and the self-check hand HTTPS certificates to macOS for the whole process;
+    """main() and the self-check hand HTTPS certificates to the system for the whole process;
     each test ends with Python's own ssl module back."""
     yield
     truststore.extract_from_ssl()

@@ -1,14 +1,13 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-User settings for agent-frolic, persisted as settings.json next to the code, or under
-~/Library/Application Support/agent-frolic when running as the bundled Mac app
-(override the path with AGENT_FROLIC_SETTINGS). Add a setting by adding a field with a
-default; unknown or malformed keys in the file are ignored so an old file never breaks
-startup.
+User settings for agent-frolic, persisted as settings.json next to the code, or, in the
+packaged app, where the platform says (apppaths.py; AGENT_FROLIC_SETTINGS names another
+path). Add a setting by adding a field with a default; unknown or malformed keys in the file
+are ignored so an old file never breaks startup.
 
-Nothing secret belongs here. Tokens are in the Keychain (keychain.py); the repos are in
-their own file (repos.py).
+Nothing secret belongs here. Tokens are in the system's store for them (keychain.py); the
+repos are in their own file (repos.py).
 """
 from __future__ import annotations
 
@@ -34,7 +33,7 @@ class Settings:
                                     # One GitHub sends webhooks for, with nothing amiss, is read every
                                     # Frolic.SAFETY_POLLS times that (Frolic.period)
 
-    grange_port: int = 7788         # where the agent-grange on this Mac listens: GRANGE_PORT in its .env.
+    grange_port: int = 7788         # where the agent-grange on this computer listens: GRANGE_PORT in its .env.
                                     # It is asked on 127.0.0.1 alone
 
     POLL_MOST: ClassVar[int] = 24 * 60
