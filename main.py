@@ -9,11 +9,11 @@ two screens.
   • THE BOARD (board.py) is the main screen: who is on which pull request and what each
     one waits on, drawn from what this app has read.
   • THE SETUP (the SetupScreen below) is the plumbing, in four parts: the GitHub token
-    (from the authenticated GitHub CLI when available, or pasted, checked with GitHub, kept in
-    the system's own store for secrets), the repositories (added by name or address, kept in
-    repos.json, shown or hidden), the webhooks (an ngrok tunnel to a receiver on this computer, and a webhook on each shown repository you
-    administer), and the agents (whether the agent-grange on this computer answers, and what
-    it reports). Below them is a log, or on p the pull requests as a plain list.
+    (pasted once, checked with GitHub, kept in the system's own store for secrets), the
+    repositories (added by name or address, kept in repos.json, shown or hidden), the
+    webhooks (an ngrok tunnel to a receiver on this computer, and a webhook on each shown
+    repository you administer), and the agents (whether the agent-grange on this computer
+    answers, and what it reports). Below them is a log, or on p the pull requests as a plain list.
 
 The app starts on the setup while there is no token, otherwise on the board. s goes from
 the board to the setup; s or escape goes back.
@@ -62,7 +62,6 @@ import asyncio
 import logging
 import os
 import signal
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -124,25 +123,6 @@ def window_title(watched: int) -> str:
     return f"{WINDOW_TITLE} {HAMMER * watched}" if watched > 0 else WINDOW_TITLE
 
 
-GH_AUTH_WAIT_S = 5.0            # `gh auth token` must not hold setup if it is stuck
-
-
-def gh_token() -> str | None:
-    """Return the authenticated GitHub.com token from gh, without exposing its output."""
-    executable = shutil.which("gh")
-    if executable is None:
-        return None
-    try:
-        result = subprocess.run(
-            [executable, "auth", "token", "--hostname", "github.com"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, timeout=GH_AUTH_WAIT_S, check=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout.strip() or None
-
-
 class NotOnGitHub(ValueError):
     """An address that is not a plain page on github.com, so it is not opened. str() is fit
     to show; no other error's words are (they are Python's, about its own insides)."""
@@ -179,15 +159,22 @@ def copy_text(text: str) -> None:
 
 
 def token_help() -> list[str]:
+    """What the dialog that asks for a token says above its field: 72 cells to a line. The app
+    never runs gh itself: it holds only a token it was given, and one that was forgotten
+    stays forgotten."""
     here = desktop.current()
     return [
         f"It is checked with GitHub, then kept in your {here.secret_store} and nowhere else.",
         *([here.secret_store_note] if here.secret_store_note else []),
         "",
-        "A classic token needs the repo scope.",
-        "A fine-grained token needs, on each repository: Pull requests (read),",
-        "Contents (read), Metadata (read), and Webhooks (read and write) for webhooks.",
-        "A fine-grained token sees the teams of one organization only.",
+        "If you use GitHub's command line, gh, the token it has will do. Run this",
+        f"in a terminal, and it {here.token_command_does}:",
+        f"    {here.token_command}",
+        "",
+        "Or make a new one on GitHub. A classic token needs the repo scope.",
+        "A fine-grained one needs, on each repository, Pull requests, Contents",
+        "and Metadata (read), and for webhooks, Webhooks (read and write). It",
+        "sees the teams of one organization only.",
     ]
 
 
@@ -858,7 +845,7 @@ class Frolic(App):
         if self.in_dialog():
             return
         self.push_screen(Ask("Paste a GitHub token", token_help(),
-                             [Field("token", "token", secret=True, placeholder="ghp_… or github_pat_…")],
+                             [Field("token", "token", secret=True, placeholder="ghp_…, github_pat_… or gho_…")],
                              lambda v: None if v["token"] else "Paste the token, or press esc."),
                          self.token_entered)
 
@@ -903,9 +890,6 @@ class Frolic(App):
             token = pasted or keychain.get(keychain.GITHUB_TOKEN)
         except keychain.KeychainError as e:
             return answer(self.token_checked, "bad", "", None, f"The {keychain.store_name()} could not be read: {e}")
-        if not token and pasted is None:
-            token = gh_token()
-            pasted = token
         if not token:
             return answer(self.token_checked, "none", "", None, "")
         try:

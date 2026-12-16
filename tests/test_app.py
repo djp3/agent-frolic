@@ -24,6 +24,8 @@ import desktop
 import keychain
 import main
 from githubapi import GitHubError, Team
+from linux_desktop import LinuxDesktop
+from mac_desktop import MacDesktop
 from main import open_page as real_open_page       # conftest swaps main.open_page for a stand-in
 from picture import counts
 from repos import RepoStore
@@ -40,55 +42,40 @@ def test_the_dialogs_that_ask_for_a_secret_say_where_it_is_kept():
 
 
 @drive
-async def test_an_authenticated_gh_cli_token_is_checked_and_saved(isolated, monkeypatch):
-    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/gh" if name == "gh" else None)
-    calls = []
-
-    def run(command, **options):
-        calls.append((command, options))
-        return subprocess.CompletedProcess(command, 0, stdout=TOKEN + "\n", stderr="")
-
-    monkeypatch.setattr(main.subprocess, "run", run)
+async def test_the_app_takes_no_token_but_one_it_is_given(isolated, monkeypatch):
+    """It once asked GitHub's command line for its token when it had none, without a word, so one
+    the user had forgotten was back at the next start. Now no program is run for it: the
+    dialog says what to run, for a user who would rather not make a new one."""
+    ran = []
+    monkeypatch.setattr(subprocess, "run", lambda *argv, **how: ran.append(argv))
+    monkeypatch.setattr(subprocess, "Popen", lambda *argv, **how: ran.append(argv))
+    keychain.put(keychain.GITHUB_TOKEN, TOKEN)
     app = main.Frolic()
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(app, pilot)
-        assert calls[0][0] == ["/usr/bin/gh", "auth", "token", "--hostname", "github.com"]
-        assert calls[0][1]["stdin"] == subprocess.DEVNULL
-        assert calls[0][1]["stderr"] == subprocess.DEVNULL
-        assert keychain.get(keychain.GITHUB_TOKEN) == TOKEN
-        assert app.token_state == "ok" and app.identity.login == "djp3"
-        assert TOKEN not in screen(app) and TOKEN not in repr(vars(app))
-
-
-@drive
-async def test_unauthenticated_gh_cli_leaves_manual_token_setup_available(isolated, monkeypatch):
-    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/gh" if name == "gh" else None)
-    calls = []
-
-    def run(command, **options):
-        calls.append(command)
-        raise subprocess.CalledProcessError(1, command)
-
-    monkeypatch.setattr(main.subprocess, "run", run)
-    app = main.Frolic()
-    async with app.run_test(size=(120, 40)) as pilot:
+        await to_setup(app, pilot)
+        await pilot.press("f")
+        await pilot.pause()
+        await pilot.press("y")
         await settle(app, pilot)
-        assert calls == [["/usr/bin/gh", "auth", "token", "--hostname", "github.com"]]
         assert app.token_state == "none" and keychain.get(keychain.GITHUB_TOKEN) is None
-        assert "none yet" in screen(app)
+    again = main.Frolic()                                                     # started again
+    async with again.run_test(size=(120, 30)) as pilot:
+        await settle(again, pilot)
+        assert again.token_state == "none" and keychain.get(keychain.GITHUB_TOKEN) is None and ran == []
+        await pilot.press("t")
+        await pilot.pause()
+        shown = screen(again)
+        assert "Run this" in shown and "gh auth token | pbcopy" in shown and "it copies the token" in shown
+        assert "A classic token needs the repo scope." in shown and "enter saves · esc cancels" in shown
+    assert ran == []
 
 
-@drive
-async def test_a_gh_cli_token_github_rejects_is_not_saved(isolated, monkeypatch):
-    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/gh" if name == "gh" else None)
-    bad_token = "ghp_bad" + "x" * 33
-    monkeypatch.setattr(main.subprocess, "run", lambda command, **options:
-                        subprocess.CompletedProcess(command, 0, stdout=bad_token, stderr=""))
-    app = main.Frolic()
-    async with app.run_test(size=(120, 40)) as pilot:
-        await settle(app, pilot)
-        assert keychain.get(keychain.GITHUB_TOKEN) is None
-        assert app.token_state == "bad" and "did not accept the token" in screen(app)
+@pytest.mark.parametrize("platform", [MacDesktop, LinuxDesktop])
+def test_no_line_of_a_dialog_is_wider_than_its_box(monkeypatch, platform):
+    monkeypatch.setattr(desktop, "current", platform)
+    for line in main.token_help() + main.webhook_help():
+        assert len(line) <= 72, line
 
 
 @drive
@@ -1911,7 +1898,7 @@ async def test_the_teams_are_read_once_the_token_is_accepted_and_reach_the_board
         assert "◔ team/platform" in screen(app) and "team/acme" not in screen(app).lower()
         await pilot.press("t")
         await pilot.pause()
-        assert "A fine-grained token sees the teams of one organization only." in screen(app)
+        assert "sees the teams of one organization only." in screen(app)
 
 
 @drive

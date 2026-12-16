@@ -12,7 +12,7 @@ class MacDesktop(desktop.Desktop):
     computer = "Mac"
     secret_store = "Keychain"
     token_command = "gh auth token | pbcopy"
-    token_command_does = "copies it"
+    token_command_does = "copies the token"
 
     def app_log_dir(self, app: str) -> Path:
         return Path.home() / "Library" / "Logs" / app

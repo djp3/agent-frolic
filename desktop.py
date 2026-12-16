@@ -34,8 +34,8 @@ class Desktop(ABC):
     computer: str = ""          # what to call it: "this Mac", "your Mac", "the Mac was asleep"
     secret_store: str = ""      # what to call the place secrets are kept in: "kept in your Keychain"
     secret_store_note: str = "" # a line for the dialogs that ask for a secret, when that place needs one
-    token_command: str = ""     # what a user runs to have the token GitHub's command line signs in with,
-    token_command_does: str = ""    # and what becomes of it: "copies it"
+    token_command: str = ""     # what a user can run for the token GitHub's command line signs in with,
+    token_command_does: str = ""    # and what that does: "copies the token"
 
     @abstractmethod
     def app_log_dir(self, app: str) -> Path:

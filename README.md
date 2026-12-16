@@ -133,12 +133,22 @@ terminal widget. Direct `main.py` execution remains useful for development and t
 The app opens on its setup screen until it has a token. `s` goes from the board to the setup
 and back. It has four parts.
 
-**1. The GitHub token.** At launch, if the app has no saved token, it checks for an authenticated
-GitHub CLI (`gh`) and uses its token if GitHub accepts it. The token is saved in the system secret
-store (Keychain on macOS, Secret Service on Linux). If `gh` is unavailable or not authenticated,
-press `t` and paste a token. A classic token needs the `repo` scope. A fine-grained token needs,
-on each repository, Pull requests (read), Contents (read) and Metadata (read), plus Webhooks
-(read and write) if you want webhooks; it sees the teams of one organization only.
+**1. The GitHub token.** Press `t` and paste one. It is checked with GitHub and then kept in
+your Keychain (on Linux, your keyring).
+
+- **If you use GitHub's command line, `gh`**, the token it has will do. Run this in a terminal,
+  and paste what it copies:
+
+  ```sh
+  gh auth token | pbcopy        # on Linux: gh auth token, and copy what it prints
+  ```
+
+  The app never runs `gh` itself. It has only the token you give it, and one you make it forget
+  (`f`) stays forgotten.
+- **A new classic token** needs the `repo` scope.
+- **A new fine-grained token** needs, on each repository, Pull requests (read), Contents (read)
+  and Metadata (read), plus Webhooks (read and write) if you want webhooks. It sees the teams of
+  one organization only.
 
 **2. The repositories.** Press `a` and type `owner/name` or paste the repository's address.
 Space shows or hides one on the board, and `b` names its long-lived branches (such as

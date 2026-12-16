@@ -44,7 +44,7 @@ class LinuxDesktop(desktop.Desktop):
     secret_store = "keyring"
     secret_store_note = "The keyring (GNOME Keyring, say) has to be unlocked."
     token_command = "gh auth token"
-    token_command_does = "prints it, for you to copy"
+    token_command_does = "prints the token, for you to copy"
 
     def app_log_dir(self, app: str) -> Path:
         return xdg_folder("XDG_STATE_HOME", ".local/state") / app

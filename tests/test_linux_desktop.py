@@ -140,4 +140,5 @@ async def test_nothing_on_the_setup_screen_or_in_its_dialogs_speaks_of_a_mac_or_
             await pilot.press("escape")
             await pilot.pause()
     assert "kept in your keyring and nowhere else" in seen and "ngrok gives this computer one" in seen
-    assert "Mac" not in seen and "Keychain" not in seen
+    assert "Mac" not in seen and "Keychain" not in seen and "pbcopy" not in seen
+    assert "gh auth token" in seen and "it prints the token, for you to copy" in seen
