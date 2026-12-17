@@ -428,7 +428,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func toggleSmoothing(_ sender: NSMenuItem) {
         fontSmoothing.toggle()
         terminal.fontSmoothing = fontSmoothing
-        terminal.needsDisplay = true
+        if terminal.isUsingMetalRenderer {
+            // Metal keeps every letter it has drawn and goes on using it, smoothed or not as it
+            // was then. Turned off and on, it begins again with none.
+            drawWithMetal(false)
+            drawWithMetal(true)
+        } else {
+            terminal.needsDisplay = true
+        }
         sender.state = fontSmoothing ? .on : .off
     }
 
