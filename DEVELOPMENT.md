@@ -122,7 +122,8 @@ does not update itself: only a release carries the address of the updates.
 
 The window has SwiftTerm draw with Metal, which SwiftTerm calls experimental. When something looks
 wrong, see whether it still does with **View ▸ Draw with Metal** off. After an update of SwiftTerm,
-look at the board both ways, on a Retina screen and on an ordinary one.
+look at the board both ways, on a Retina screen and on an ordinary one, and switch **View ▸ Font
+Smoothing** by itself: the letters should change as it is switched.
 
 ## Dependencies
 
