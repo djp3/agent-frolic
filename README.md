@@ -17,7 +17,7 @@ board: see [below](#made-to-work-with-agent-farm-and-agent-grange).
 **[Download for Mac or Linux](https://github.com/djp3/agent-frolic/releases/latest)** · macOS
 27+ on Apple silicon · Ubuntu 24.04 and Linux Mint 22.3 on x86_64 · free and open source
 
-![agent-frolic showing the open pull requests of two repositories: a card for each person and team something waits on, with their agents, the pull requests drawn as stacks, each with its age as a bar and a figure, each person's agents numbered beneath them, an agent with no open pull request on a line under its repository, each repository's line ending in the countdown to its next read, what needs effort, the drawer for the selected one, and the keys along the foot](docs/screenshot.png)
+![agent-frolic showing the open pull requests of two repositories: a card for each person who has agents, with their agents beneath them, and one for the names that have none, the pull requests drawn as stacks, each with its age as a bar and a figure, each person's agents numbered beneath them, an agent with no open pull request on a line under its repository, each repository's line ending in the countdown to its next read, what needs effort, the drawer for the selected one, and the keys along the foot](docs/screenshot.png)
 
 ### What is yours to move is yellow
 
@@ -69,6 +69,13 @@ merge (it sends no webhook when it knows), and while the tunnel does not lead ba
 After the computer has slept, the repositories with webhooks are read at once: what GitHub sent
 meanwhile reached nobody.
 
+### It rests when you are not looking
+
+A board is left open all day, so it works only when it can be seen. Minimized, behind other
+windows or on another desktop, it draws nothing and uses next to none of your processor. It
+goes on reading GitHub and your agents, and is up to date the moment you see it again. (On
+Linux, whether a window that is only covered counts as out of sight is up to the desktop.)
+
 ### Your token in your Keychain. Your work on your computer.
 
 The GitHub token, and the two secrets webhooks need, are kept in the macOS Keychain (on Linux,
@@ -102,7 +109,7 @@ macOS 27, and the build holds the whole app to that.
 2. Install it, and open **agent-frolic** from the applications menu:
 
    ```sh
-   sudo apt install ./agent-frolic_*_amd64.deb
+   sudo apt install ./agent-frolic_<version>_amd64.deb
    ```
 
 It is built for Ubuntu 24.04 and Linux Mint 22.3, on x86_64. There it does not update itself:
@@ -194,9 +201,14 @@ From top to bottom:
 - **The foot**: the keys, each lit, with what it does beside it. In a narrow window the least
   needed are left out; the way to the setup and the way out always stay.
 
-The title bar reads 🐓 agent-frolic and the version (v0.1.4, say), then one 🔨 for each
-repository being watched (on screen, with a token GitHub has accepted), so the Dock, Mission
-Control and the window switcher show how many the board is keeping an eye on.
+The title bar reads 🐓 agent-frolic and the version, then one 🔨 for each repository being
+watched (on screen, with a token GitHub has accepted), so the Dock, Mission Control and the
+window switcher show how many the board is keeping an eye on.
+
+On the Mac, the **View** menu changes how the board looks: bigger text (⌘+), smaller (⌘−) or
+the usual size (⌘0), any fixed-width **Font** on your Mac, **Font Smoothing**, which off makes
+the letters thinner, and **Draw with Metal**, which has the graphics chip draw the window and is
+on unless you turn it off.
 
 ### Keys
 
@@ -350,7 +362,7 @@ agent-frolic is one of three programs for teams where coding agents do much of t
 agent-farm and agent-frolic each work without the others. Together with agent-grange they are
 designed to show a whole team's agents on the team's pull requests:
 
-- **[agent-farm](https://github.com/djp3/agent-farm)** watches the agents on your Mac: which
+- **[agent-farm](https://github.com/djp3/agent-farm)** watches the agents on your computer: which
   are at work, which are idle, and which are waiting for you.
 - **[agent-grange](https://github.com/djp3/agent-grange)** carries that between the team's
   computers. Each person runs one. Their agent-farm reports to it, and the granges of a team pass what they
@@ -359,7 +371,7 @@ designed to show a whole team's agents on the team's pull requests:
   each pull request waits on.
 
 ```
-   your Mac                                       a teammate's Mac
+   your computer                                  a teammate's computer
 
    agent-farm ──▶ agent-grange ◀──────────────▶ agent-grange ◀── agent-farm
                        │                              │
@@ -378,7 +390,7 @@ it waits on, in fainter ink.
 | ⣾ (turning, white) | is idle, and waits on a command it started that is still running: a test run, a watch on the checks |
 | ▷ | is at its prompt: it has asked its human something, or it is idle and the pull request's next move is its human's |
 | · | is idle, and the pull request waits on someone else |
-| ? | cannot be said: the agent-farm on its Mac has gone quiet, or says something this version does not know |
+| ? | cannot be said: the agent-farm on its computer has gone quiet, or says something this version does not know |
 
 An agent whose wheel turns is the one thing on the board that moves, so it is found at a
 glance: the wheel goes round once a second, and a light runs through the agent's name and its
@@ -503,6 +515,19 @@ times that.
 
 `grange_port` is the port the agent-grange on this computer listens on: 7788 unless you change it,
 to match `GRANGE_PORT` in the grange's `.env`.
+
+## If something looks wrong
+
+- **On the Mac, if the board is drawn oddly**, see whether it still is with **View ▸ Draw with
+  Metal** off. **Board ▸ Restart Board** (⌘R) starts the board again in the same window.
+- **If it stands still**, press any key or click on it. It should never need that, so please say
+  so if it does.
+- **The log says what went wrong**, and where it is is [above](#files-and-logs); on the Mac, **Board
+  ▸ Open Log Folder** opens it. It never holds your token or another secret, but it does name
+  your repositories, and people who work on them: take those out before you show it to anyone.
+
+Then [open an issue](https://github.com/djp3/agent-frolic/issues), with the version from the
+title bar and the system you are on.
 
 ## How it works
 
