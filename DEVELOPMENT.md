@@ -18,6 +18,7 @@ built and released.
 | `desktop.py`, `mac_desktop.py`, `linux_desktop.py` | what differs between systems: see [Platforms](#platforms) |
 | `macos/` | the Mac's window (Swift, SwiftTerm, Sparkle) |
 | `linux/` | Linux's window (GTK 4, VTE) and its menu entry |
+| `docs/` | the guide to everything on the board, and the README's picture |
 | `resources/`, `credits/` | the icon's artwork, which both apps carry, and where it came from |
 | `packaging/` | the PyInstaller spec, which both builds use; `macos/` and `debian/` have what only one needs |
 | `scripts/` | the builds (`build_app.sh`, `build_deb.sh`), the release (`release.sh`, `attach_deb.sh`) and what they use |
