@@ -155,6 +155,7 @@ class Window:
 
     def __init__(self, application, title):
         self.title, self.handlers, self.presented, self.on_screen = title, {}, 0, False
+        self.suspended = False                                 # what GTK says of it: nobody can see it
 
     def set_title(self, title):
         self.title = title
@@ -166,24 +167,40 @@ class Window:
         self.presented += 1
         self.on_screen = True
 
-    def show_all(self):
-        self.on_screen = True
+    def is_suspended(self):
+        return self.suspended
 
     def get_frame_clock(self):
         assert self.on_screen                                  # a window that was never shown has none
         return SimpleNamespace(connect=self.connect)
 
-    def hide(self):
-        self.on_screen = False
+    def set_visible(self, visible):
+        self.on_screen = visible
 
-    set_default_size = add = lambda self, *args: None
+    set_default_size = set_child = lambda self, *args: None
 
     @staticmethod
     def set_default_icon_name(name):
         Window.icon = name
 
 
-CONTROL, SHIFT, RETURN = 4, 1, 0xff0d
+class Controller:
+    """Hears the keys, or the pointer, for the terminal it was added to."""
+
+    def __init__(self):
+        self.handlers, self.phase, self.state = {}, None, 0
+
+    def connect(self, name, callback):
+        self.handlers[name] = callback
+
+    def set_propagation_phase(self, phase):
+        self.phase = phase
+
+    def get_current_event_state(self):
+        return self.state
+
+
+CONTROL, SHIFT, RETURN, BUTTON = 4, 1, 0xff0d, 256
 
 
 @pytest.fixture
@@ -200,6 +217,9 @@ def opened(monkeypatch):
     terminal.feed_child = terminal.told.append
     terminal.asked = 0                                         # how often it asked to be painted
     terminal.queue_draw = lambda: setattr(terminal, "asked", terminal.asked + 1)
+    keys, pointer = Controller(), Controller()
+    heard = []
+    terminal.add_controller = heard.append
     windows, order, quits, starts, timers = [], [], [], [], []
 
     def window(application, title):
@@ -222,13 +242,13 @@ def opened(monkeypatch):
             quits.append(True)
 
     gtk = SimpleNamespace(Application=Application, ApplicationWindow=window, Window=Window,
+                          EventControllerKey=lambda: keys, EventControllerMotion=lambda: pointer,
+                          PropagationPhase=SimpleNamespace(CAPTURE="before the terminal"),
                           accelerator_get_default_mod_mask=lambda: CONTROL | SHIFT)
     gio = SimpleNamespace(ApplicationFlags=SimpleNamespace(DEFAULT_FLAGS="one copy", NON_UNIQUE="any number"))
     gdk = SimpleNamespace(KEY_v=118, KEY_V=86, KEY_Return=RETURN, KEY_KP_Enter=0xff8d,
-                          set_program_class=lambda name: order.append(("class", name)),
-                          CrossingMode=SimpleNamespace(NORMAL=0, GRAB=1),
-                          WindowState=SimpleNamespace(ICONIFIED=2, FOCUSED=128),
-                          ModifierType=SimpleNamespace(CONTROL_MASK=CONTROL, SHIFT_MASK=SHIFT))
+                          ModifierType=SimpleNamespace(CONTROL_MASK=CONTROL, SHIFT_MASK=SHIFT, BUTTON1_MASK=BUTTON,
+                                                       BUTTON2_MASK=2 * BUTTON, BUTTON3_MASK=4 * BUTTON))
     vte = SimpleNamespace(Terminal=lambda: terminal, PtyFlags=SimpleNamespace(DEFAULT=0))
     glib = SimpleNamespace(idle_add=lambda callback: callback(), timeout_add=lambda wait, callback: timers.append((wait, callback)),
                            set_prgname=lambda name: order.append(("program", name)))
@@ -243,14 +263,22 @@ def opened(monkeypatch):
     monkeypatch.setattr(host.os, "kill", lambda pid, sig: signals.append(sig))
     (wait, look), = timers
     assert wait == host.LOOK_S * 1000
+    assert heard == [keys, pointer] and keys.phase == "before the terminal"
+
+    def suspend(now):
+        windows[0].suspended = now
+        windows[0].handlers["notify::suspended"](windows[0], None)
+
+    def leave(held=0):
+        pointer.state = held
+        pointer.handlers["leave"](pointer)
+
     return SimpleNamespace(terminal=terminal, window=windows[0], windows=windows, order=order, quits=quits,
                            signals=signals, start=starts[0], look=look,
                            paints=lambda: windows[0].handlers["after-paint"](None),
-                           state=lambda now: windows[0].handlers["window-state-event"](
-                               windows[0], SimpleNamespace(new_window_state=now)),
-                           close=lambda: windows[0].handlers["delete-event"](windows[0], None),
-                           press=lambda key, state=0: terminal.handlers["key-press-event"](
-                               terminal, SimpleNamespace(keyval=key, state=state)),
+                           suspend=suspend, leave=leave,
+                           close=lambda: windows[0].handlers["close-request"](windows[0]),
+                           press=lambda key, state=0: keys.handlers["key-pressed"](keys, key, 0, state),
                            ends=lambda status: terminal.handlers["child-exited"](terminal, status))
 
 
@@ -264,7 +292,7 @@ def test_the_window_and_its_menu_entry_share_one_name(opened):
     """A dock ties a running window to its menu entry by the entry's file name (GNOME, Wayland)
     or its StartupWMClass (X11). The window's is made from the program's name, which must be
     set before GTK starts: it was this script's, host.py."""
-    assert opened.order == [("program", host.APP_ID), ("app", host.APP_ID, "one copy"), ("class", host.APP_ID)]
+    assert opened.order == [("program", host.APP_ID), ("app", host.APP_ID, "one copy")]
     entry, = (ROOT / "linux").glob("*.desktop")
     assert entry.name == f"{host.APP_ID}.desktop"
     fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
@@ -274,27 +302,27 @@ def test_the_window_and_its_menu_entry_share_one_name(opened):
 def test_the_board_is_told_when_the_pointer_leaves_the_window(opened):
     """It heard only of moves: the history of the pull request the pointer was last seen on came
     up over the board two seconds after the pointer had gone."""
-    leave = opened.terminal.handlers["leave-notify-event"]
-    assert leave(opened.terminal, SimpleNamespace(mode=1)) is False and opened.terminal.told == []     # a button held
-    assert leave(opened.terminal, SimpleNamespace(mode=0)) is False
+    opened.leave(held=BUTTON)                                  # the pointer is still the board's
+    assert opened.terminal.told == []
+    opened.leave()
     assert opened.terminal.told == [host.POINTER_GONE]
     opened.ends(1 << 8)                                        # no board: nothing to tell
-    leave(opened.terminal, SimpleNamespace(mode=0))
+    opened.leave()
     assert len(opened.terminal.told) == 1
 
 
-def test_the_board_is_told_when_its_window_is_minimized_and_when_it_is_back(opened):
+def test_the_board_is_told_when_gtk_says_nobody_can_see_its_window_and_when_it_is_back(opened):
     told = opened.terminal.told
-    assert opened.state(128) is False and told == []           # it has the keyboard: it can be seen, as before
-    assert opened.state(2) is False and told == [host.OUT_OF_SIGHT]
-    opened.state(2)                                            # said once
-    opened.state(128)
+    opened.suspend(True)
+    assert told == [host.OUT_OF_SIGHT]
+    opened.suspend(True)                                       # said once
+    opened.suspend(False)
     assert told == [host.OUT_OF_SIGHT, host.IN_SIGHT]
 
 
 def test_a_window_the_desktop_no_longer_paints_cannot_be_seen(opened):
-    """Wholly behind others, or on another workspace: GTK 3 says nothing of it, so the window asks
-    to be painted every few seconds, and was not."""
+    """Wholly behind others, or on another workspace: GTK does not always say so, so the window
+    asks to be painted every few seconds, and was not."""
     told = opened.terminal.told
     for _ in range(3):
         assert opened.look() is True                           # it goes on looking
@@ -317,8 +345,9 @@ def test_a_window_that_never_hears_of_being_painted_is_taken_to_be_seen(opened):
     assert opened.terminal.told == []
 
 
-def test_a_minimized_window_that_is_painted_all_the_same_cannot_be_seen(opened):
-    opened.state(2)
+def test_a_window_gtk_calls_suspended_cannot_be_seen_though_it_is_painted(opened):
+    """Mint's window manager goes on having a minimized one painted."""
+    opened.suspend(True)
     opened.look()
     opened.paints()
     opened.look()
@@ -328,7 +357,7 @@ def test_a_minimized_window_that_is_painted_all_the_same_cannot_be_seen(opened):
 def test_a_board_started_out_of_sight_is_told_once_it_listens(opened):
     """It stopped while the window was minimized, and was started again: the new one was told
     nothing. It sets its title when it is up."""
-    opened.state(2)
+    opened.suspend(True)
     opened.ends(1 << 8)
     opened.press(RETURN)
     opened.terminal.told.clear()
@@ -397,7 +426,8 @@ def test_starting_the_app_again_brings_its_window_forward(opened):
     own memory: one undid what the other had done."""
     opened.terminal.spawn = None
     opened.start()
-    assert len(opened.windows) == 1 and opened.window.presented == 1 and opened.terminal.spawn is None
+    assert len(opened.windows) == 1 and opened.terminal.spawn is None
+    assert opened.window.presented == 2                        # once as it opened, and again now
 
 
 def test_the_app_started_while_its_window_is_closing_opens_again_once_the_board_has_ended(opened):

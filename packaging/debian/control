@@ -5,7 +5,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: djp3
 Homepage: https://github.com/djp3/agent-frolic
-Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-vte-2.91, ca-certificates, xdg-utils
+Depends: python3, python3-gi, gir1.2-gtk-4.0 (>= 4.12), gir1.2-vte-3.91, ca-certificates, xdg-utils
 Recommends: gnome-keyring, wl-clipboard, xclip
 Description: board of open pull requests, and who each one waits on
  agent-frolic puts the open pull requests of the repositories you choose on one
