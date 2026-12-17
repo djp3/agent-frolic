@@ -25,7 +25,7 @@ def test_the_package_brings_what_the_app_cannot_do_without_and_recommends_the_re
     """Without a clipboard tool c and C do nothing but say so, and without a keyring no token can
     be kept: apt installs what is recommended unless told not to."""
     asks = control()
-    assert {"python3", "python3-gi", "gir1.2-gtk-3.0", "gir1.2-vte-2.91", "xdg-utils", "ca-certificates"} \
+    assert {"python3", "python3-gi", "gir1.2-gtk-4.0 (>= 4.12)", "gir1.2-vte-3.91", "xdg-utils", "ca-certificates"} \
         <= set(asks["Depends"])
     assert asks["Recommends"] == ["gnome-keyring", "wl-clipboard", "xclip"]
     assert asks["Maintainer"] == ["djp3"]

@@ -109,10 +109,10 @@ class CoreProcess:
         return False
 
 
-def _paste_key(terminal, event, Gtk, Gdk) -> bool:
-    if event.keyval not in (Gdk.KEY_v, Gdk.KEY_V):
+def _paste_key(terminal, key: int, state, Gtk, Gdk) -> bool:
+    if key not in (Gdk.KEY_v, Gdk.KEY_V):
         return False
-    modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+    modifiers = state & Gtk.accelerator_get_default_mod_mask()
     control = Gdk.ModifierType.CONTROL_MASK
     shift = Gdk.ModifierType.SHIFT_MASK
     if modifiers not in (control, control | shift):
@@ -148,17 +148,12 @@ def _version() -> str:
     return "0.0.0"
 
 
-def _show_error(Gtk, parent, error) -> None:
-    dialog = Gtk.MessageDialog(
-        transient_for=parent,
-        flags=Gtk.DialogFlags.MODAL,
-        message_type=Gtk.MessageType.ERROR,
-        buttons=Gtk.ButtonsType.CLOSE,
-        text="agent-frolic could not start",
-    )
-    dialog.format_secondary_text(str(error))
-    dialog.run()
-    dialog.destroy()
+def _show_error(Gtk, parent, error, then) -> None:
+    """Say that the board could not start, and do `then` once that has been read."""
+    dialog = Gtk.AlertDialog()
+    dialog.set_message("agent-frolic could not start")
+    dialog.set_detail(str(error))
+    dialog.choose(parent, None, lambda _dialog, _result: then())
 
 
 def run(command: list[str], log: Path, one_copy: bool = True) -> int:
@@ -167,9 +162,9 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
     list of repositories from their own memory, and the one would undo what the other did."""
     import gi
 
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("Gdk", "3.0")
-    gi.require_version("Vte", "2.91")
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Vte", "3.91")                  # VTE's name for itself with GTK 4; 2.91 is with GTK 3
     from gi.repository import Gio, GLib
 
     # Before Gtk loads: the window's name is made from the program's, which is otherwise this
@@ -182,7 +177,6 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
     app = Gtk.Application(application_id=APP_ID, flags=flags)
     window = terminal = core = None
     closing = again = stopped = False
-    minimized = False
     painted = None                                     # whether it was since the last look; None before it ever was
     shown = True                                       # and what the last look made of that
     told = True                                        # what the board was last told: it can be seen
@@ -199,22 +193,26 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
 
     def open_window():
         nonlocal window, terminal, core
-        Gdk.set_program_class(APP_ID)
         Gtk.Window.set_default_icon_name(NAME)
         window = Gtk.ApplicationWindow(application=app, title=NAME)
         window.set_default_size(1100, 720)
         terminal = Vte.Terminal()
         terminal.set_scrollback_lines(10000)
         terminal.set_audible_bell(False)
-        window.add(terminal)
+        window.set_child(terminal)
         core = CoreProcess(terminal, command, on_exit=child_exited, on_error=spawn_failed,
                            pty_flags=Vte.PtyFlags.DEFAULT)
         terminal.connect("window-title-changed", title_changed)
-        terminal.connect("key-press-event", key_pressed)
-        terminal.connect("leave-notify-event", pointer_left)
-        window.connect("delete-event", close_window)
-        window.connect("window-state-event", state_changed)
-        window.show_all()
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)       # before the terminal has them
+        keys.connect("key-pressed", key_pressed)
+        terminal.add_controller(keys)
+        pointer = Gtk.EventControllerMotion()
+        pointer.connect("leave", pointer_left)
+        terminal.add_controller(pointer)
+        window.connect("close-request", close_window)
+        window.connect("notify::suspended", suspended)
+        window.present()
         window.get_frame_clock().connect("after-paint", after_paint)
         GLib.idle_add(core.start)
         GLib.timeout_add(LOOK_S * 1000, look)
@@ -234,18 +232,21 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
         stops drawing in between, which is most of the work it does, and goes on reading
         GitHub. (The Mac's window does so too: tellSight.)"""
         nonlocal told
-        seen = shown and not minimized
+        seen = shown and not window.is_suspended()
         if seen != told and core.pid is not None:
             told = seen
             terminal.feed_child(IN_SIGHT if seen else OUT_OF_SIGHT)
 
     def look():
-        """GTK 3 has no word for a window that is wholly behind others or on another workspace.
-        But a desktop does not have such a window painted (on Wayland; on X11 it depends on
-        the desktop). So it asks to be painted, and by the next look it was, or it cannot be
-        seen. What it asked for stays asked: it is painted the moment it comes back
-        (after_paint). One that was never painted at all says nothing, and is taken to be seen:
-        a board that rests while someone looks at it is worse than one that never does."""
+        """GTK says of a window that it is suspended when nobody can see it, but not always. On
+        X11 it says so of a minimized one only. On Wayland the desktop says it of any, and GTK
+        4.14, which is Ubuntu 24.04's, does not pass that on: it would with the window's next
+        frame, and a window out of sight has none. (4.22 does.) That is the other way to tell:
+        such a window is not painted (on Wayland; on X11 it depends on the desktop). So it
+        asks to be painted, and by the next look it was, or it cannot be seen. What it asked
+        for stays asked: it is painted the moment it comes back (after_paint). One that was
+        never painted at all says nothing, and is taken to be seen: a board that rests while
+        someone looks at it is worse than one that never does."""
         nonlocal painted, shown
         if painted is not None:
             shown, painted = painted, False
@@ -254,36 +255,32 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
         return True
 
     def after_paint(_clock):
-        """A frame of the window was painted. (Not the terminal's "draw": that comes with a cairo
-        context, which Python is handed only where one more package is installed.)"""
+        """A frame of the window was painted."""
         nonlocal painted, shown
         painted = True
         if not shown:
             shown = True
             tell_sight()
 
-    def state_changed(_window, event):
-        nonlocal minimized
-        minimized = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
+    def suspended(_window, _property):
         tell_sight()
-        return False
 
-    def key_pressed(_terminal, event):
+    def key_pressed(_keys, key, _code, state):
         nonlocal stopped
-        if stopped and event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+        if stopped and key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             stopped = False
             start_again()
             return True
-        return _paste_key(terminal, event, Gtk, Gdk)
+        return _paste_key(terminal, key, state, Gtk, Gdk)
 
-    def pointer_left(_terminal, event):
+    def pointer_left(pointer):
         """The board brings up the history of a pull request the pointer rests on, and hears
         only of moves: one that goes out of the window would rest where it was last seen. It
         is told of one more, to the edge, where it shows none. (The Mac's window does so too:
         PointerLeaving.) Not while a button is held, when the pointer is still the board's."""
-        if event.mode == Gdk.CrossingMode.NORMAL and core.pid is not None:
+        held = Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK
+        if not pointer.get_current_event_state() & held and core.pid is not None:
             terminal.feed_child(POINTER_GONE)
-        return False
 
     def child_exited(status):
         nonlocal closing, again, stopped
@@ -298,16 +295,15 @@ def run(command: list[str], log: Path, one_copy: bool = True) -> int:
             terminal.feed(stopped_text(status, log))
 
     def spawn_failed(error):
-        _show_error(Gtk, window, error)
-        app.quit()
+        _show_error(Gtk, window, error, app.quit)
 
-    def close_window(_window, _event):
+    def close_window(_window):
         nonlocal closing
         closing = True
         if core.pid is None and not core.pending:
             app.quit()
         else:
-            window.hide()                              # at once: the board ends out of sight
+            window.set_visible(False)                  # at once: the board ends out of sight
             core.stop()
         return True
 
