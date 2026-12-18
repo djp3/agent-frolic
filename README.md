@@ -462,12 +462,21 @@ end of the ticker's line says an agent is not shown, and the setup says which tw
 its name fits. The same goes for an agent on no pull request whose name fits two such
 repositories.
 
-Nothing needs setting up in agent-frolic. It asks the agent-grange on this computer (at
-`127.0.0.1`, and nowhere else), and when one answers, the agents appear. The grange holds each
-question until something changes, so an agent that starts or stops shows within moments. Part 4
-of the setup says what the grange reports:
+By default, agent-frolic asks the agent-grange on this computer (`127.0.0.1`). To use a
+Grange on another computer, put `GRANGE_HOST` in a `.env` file in the app's launch directory:
 
-- **No grange on this computer**: the board shows people and teams, from GitHub's records alone.
+```dotenv
+GRANGE_HOST=grange.local
+```
+
+Use a hostname or IP address, not a URL. The connection uses HTTP and the configured
+`grange_port` (7788 by default). This is intended only for a trusted local network; the
+connection has no authentication or encryption. A `GRANGE_HOST` already set in the launch
+environment takes precedence over `.env`. If the value is absent or blank, localhost remains
+the default. The grange holds each question until something changes, so an agent that starts
+or stops shows within moments. Part 4 of the setup says what the grange reports:
+
+- **No grange answering**: the board shows people and teams, from GitHub's records alone.
 - **A grange that stops answering**: what it last reported stays for a minute, and is then
   taken off the board.
 - **A grange that is out of date** answers nothing until it is updated. The setup shows the
@@ -501,8 +510,9 @@ past 2 MB and keeps the three before it.
 change it, from 1 to 1440. A repository with a webhook that can be relied on is read every six
 times that.
 
-`grange_port` is the port the agent-grange on this computer listens on: 7788 unless you change it,
-to match `GRANGE_PORT` in the grange's `.env`.
+`grange_port` is the port the agent-grange listens on: 7788 unless you change it, to match
+`GRANGE_PORT` in the grange's `.env`. `GRANGE_HOST` selects which machine to ask; when it is
+unset or blank, agent-frolic uses `127.0.0.1`.
 
 ## How it works
 
@@ -510,7 +520,8 @@ The app asks GitHub for the open pull requests of each shown repository with one
 start, when that repository's timer runs out, when you press `u`, and when a webhook says
 something changed there. The webhook receiver listens on 127.0.0.1 only; deliveries reach it
 through the ngrok tunnel and are accepted only with GitHub's signature. The team's agents are
-read from the agent-grange on this computer, which keeps a question waiting until it has news.
+read from the agent-grange at `GRANGE_HOST` (or `127.0.0.1` by default), which keeps a question
+waiting until it has news.
 Everything on the board is worked out from what was read; the board itself never talks to
 GitHub or to the grange.
 

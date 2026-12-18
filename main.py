@@ -37,8 +37,8 @@ changed may name a team, as it names people, and such a line goes to the log. Un
 are known, a request to a team is held back as nobody's; if they cannot be read, it is
 anyone else's, as if there were no teams.
 
-The team's agents come from the agent-grange on this computer (grange.py), asked on 127.0.0.1
-alone, from mount to unmount, by a thread of its own: each question is held by the grange
+The team's agents come from the agent-grange (grange.py), asked on GRANGE_HOST or 127.0.0.1
+by default, from mount to unmount, by a thread of its own: each question is held by the grange
 until its picture changes, so an agent that starts or stops shows within moments. Each
 answer is the whole picture and replaces the last; the board's picture puts each agent on
 the pull request its name says (picture.placed). A Mac with no grange is no trouble: the
@@ -98,10 +98,22 @@ from pulls import (PullRead, PullRequest, RepoPulls, fetch_pull, fetch_pulls, is
                    team_slug, with_pulls)
 from repos import Repo, RepoStore, parse
 from settings import Settings
+from dotenv import dotenv_values
 from theme import (AXIS, CRIT, DIVIDER, GOOD, INK, INK2, MUTED, PLANE, RAISED, SURFACE,
                    WAITING, WARN)
 from tunnel import Tunnel, TunnelError, clean_domain, hook_url, wait_reachable
 from webhook import Delivery, Receiver
+
+
+def load_environment() -> None:
+    """Read only the optional Grange host without replacing launcher variables."""
+    try:
+        host = dotenv_values(dotenv_path=Path.cwd() / ".env").get("GRANGE_HOST")
+        if host is not None:
+            os.environ.setdefault("GRANGE_HOST", host)
+    except (OSError, UnicodeError, ValueError) as e:
+        logging.getLogger("agent_frolic.main").warning("could not read launch-directory .env: %s", e)
+
 
 log = logging.getLogger("agent_frolic")
 NO_TEAMS: Mapping[str, str] = MappingProxyType({})   # the viewer's teams while none are known
@@ -389,6 +401,7 @@ class Frolic(App):
         The build's self-check says no: it starts the app to see that it starts, and is to
         reach nothing while it does."""
         super().__init__()
+        load_environment()
         self.ask_grange = ask_grange
         self.settings = Settings.load()
         self.store = RepoStore()
@@ -653,7 +666,8 @@ class Frolic(App):
         """Begin asking the agent-grange on this computer for the team's agents, and go on asking
         for as long as the app runs (grange.Watch). On a Mac with no grange nothing answers,
         the setup says so, and the board is of people and teams alone."""
-        self.watch = Watch(Grange(self.settings.grange_port),
+        grange_host = os.environ.get("GRANGE_HOST", "").strip() or "127.0.0.1"
+        self.watch = Watch(Grange(self.settings.grange_port, host=grange_host),
                            lambda reading: self.later(self.grange_answered, reading),
                            lambda wrong: self.later(self.grange_failed, wrong),
                            lambda: self.later(self.forget_agents))

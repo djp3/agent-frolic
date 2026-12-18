@@ -41,6 +41,64 @@ def test_the_dialogs_that_ask_for_a_secret_say_where_it_is_kept():
     assert "ngrok gives this Mac one." in main.webhook_help()[0] and "kept in your Keychain." in main.webhook_help()[-1]
 
 
+def test_grange_host_is_loaded_from_dotenv_in_launch_directory(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("GRANGE_HOST=grange.local\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRANGE_HOST", raising=False)
+
+    main.load_environment()
+
+    assert os.environ["GRANGE_HOST"] == "grange.local"
+
+
+def test_launcher_grange_host_takes_precedence_over_dotenv(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("GRANGE_HOST=from-dotenv.local\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GRANGE_HOST", "from-launcher.local")
+
+    main.load_environment()
+
+    assert os.environ["GRANGE_HOST"] == "from-launcher.local"
+
+
+def test_grange_host_loading_does_not_import_other_dotenv_values(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("GRANGE_HOST=grange.local\nUNRELATED_SETTING=not-for-this-app\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRANGE_HOST", raising=False)
+    monkeypatch.delenv("UNRELATED_SETTING", raising=False)
+
+    main.load_environment()
+
+    assert os.environ["GRANGE_HOST"] == "grange.local"
+    assert "UNRELATED_SETTING" not in os.environ
+
+
+def test_grange_host_missing_dotenv_does_not_prevent_startup(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRANGE_HOST", raising=False)
+
+    main.load_environment()
+
+    assert "GRANGE_HOST" not in os.environ
+
+
+def test_grange_host_blank_dotenv_value_is_ignored(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("GRANGE_HOST=\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRANGE_HOST", raising=False)
+
+    main.load_environment()
+
+    assert os.environ.get("GRANGE_HOST", "") == ""
+
+
+def test_malformed_dotenv_does_not_prevent_startup(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("GRANGE_HOST='unterminated\n")
+    monkeypatch.chdir(tmp_path)
+
+    main.load_environment()
+
+
 @drive
 async def test_the_app_takes_no_token_but_one_it_is_given(isolated, monkeypatch):
     """It once asked GitHub's command line for its token when it had none, without a word, so one
