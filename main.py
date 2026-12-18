@@ -109,6 +109,9 @@ def load_environment() -> None:
     """Read only the optional Grange host without replacing launcher variables."""
     try:
         host = dotenv_values(dotenv_path=Path.cwd() / ".env").get("GRANGE_HOST")
+        if host is None:
+            host = dotenv_values(dotenv_path=Path.home() / ".config" / "agent-frolic" / ".env").get(
+                "GRANGE_HOST")
         if host is not None:
             os.environ.setdefault("GRANGE_HOST", host)
     except (OSError, UnicodeError, ValueError) as e:

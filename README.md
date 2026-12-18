@@ -463,7 +463,9 @@ its name fits. The same goes for an agent on no pull request whose name fits two
 repositories.
 
 By default, agent-frolic asks the agent-grange on this computer (`127.0.0.1`). To use a
-Grange on another computer, put `GRANGE_HOST` in a `.env` file in the app's launch directory:
+Grange on another computer, put `GRANGE_HOST` in a `.env` file in the app's launch directory
+or in `~/.config/agent-frolic/.env` (the latter works when launching the installed Linux app
+from the applications menu):
 
 ```dotenv
 GRANGE_HOST=grange.local
@@ -471,8 +473,9 @@ GRANGE_HOST=grange.local
 
 Use a hostname or IP address, not a URL. The connection uses HTTP and the configured
 `grange_port` (7788 by default). This is intended only for a trusted local network; the
-connection has no authentication or encryption. A `GRANGE_HOST` already set in the launch
-environment takes precedence over `.env`. If the value is absent or blank, localhost remains
+connection has no authentication or encryption. A launch-directory `.env` takes precedence
+over the config-directory `.env`; a `GRANGE_HOST` already set in the launch environment takes
+precedence over either file. If the value is absent or blank, localhost remains
 the default. The grange holds each question until something changes, so an agent that starts
 or stops shows within moments. Part 4 of the setup says what the grange reports:
 

@@ -51,6 +51,37 @@ def test_grange_host_is_loaded_from_dotenv_in_launch_directory(tmp_path, monkeyp
     assert os.environ["GRANGE_HOST"] == "grange.local"
 
 
+def test_grange_host_falls_back_to_config_directory_dotenv(tmp_path, monkeypatch):
+    launch = tmp_path / "launch"
+    config = tmp_path / ".config" / "agent-frolic"
+    launch.mkdir()
+    config.mkdir(parents=True)
+    (config / ".env").write_text("GRANGE_HOST=grange.local\n")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.chdir(launch)
+    monkeypatch.delenv("GRANGE_HOST", raising=False)
+
+    main.load_environment()
+
+    assert os.environ["GRANGE_HOST"] == "grange.local"
+
+
+def test_launch_directory_dotenv_takes_precedence_over_config_directory(tmp_path, monkeypatch):
+    launch = tmp_path / "launch"
+    config = tmp_path / ".config" / "agent-frolic"
+    launch.mkdir()
+    config.mkdir(parents=True)
+    (launch / ".env").write_text("GRANGE_HOST=launch.local\n")
+    (config / ".env").write_text("GRANGE_HOST=config.local\n")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.chdir(launch)
+    monkeypatch.delenv("GRANGE_HOST", raising=False)
+
+    main.load_environment()
+
+    assert os.environ["GRANGE_HOST"] == "launch.local"
+
+
 def test_launcher_grange_host_takes_precedence_over_dotenv(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("GRANGE_HOST=from-dotenv.local\n")
     monkeypatch.chdir(tmp_path)
@@ -74,6 +105,7 @@ def test_grange_host_loading_does_not_import_other_dotenv_values(tmp_path, monke
 
 
 def test_grange_host_missing_dotenv_does_not_prevent_startup(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GRANGE_HOST", raising=False)
 
