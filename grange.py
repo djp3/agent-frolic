@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-The agents the team has at work, read from the agent-grange on this computer.
+The agents the team has at work, read from the agent-grange.
 
 agent-farm watches the agents on one Mac and reports them to that Mac's agent-grange; the
 granges of a team pass what they know to each other. So the grange here can answer for the
-whole team, and it answers this machine alone: the question below goes to 127.0.0.1 and
-nowhere else, whatever the settings say.
+whole team. By default, the question below goes to 127.0.0.1; a configured hostname can
+send it to another machine on the local network.
 
   • ONE QUESTION. GET /v1/agents?after=<cursor>&wait=<seconds>. The answer is always the
     whole picture: every grange now live, this computer's first, each with the agents its farm
@@ -40,6 +40,7 @@ answers anyone on this computer.
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
 import logging
 import math
@@ -49,6 +50,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import desktop
 from cleantext import clean
@@ -168,8 +170,20 @@ class Grange:
     """The grange on this computer, asked one question at a time. `close` gives up a question
     that is being held, from another thread, so that the app need not wait for it to leave."""
 
-    def __init__(self, port: int = PORT) -> None:
+    def __init__(self, port: int = PORT, host: str = "127.0.0.1") -> None:
+        host = host.strip() or "127.0.0.1"
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            parsed = urlsplit(f"//{host}")
+            try:
+                has_port = parsed.port is not None
+            except ValueError:
+                raise ValueError("Grange host must be a hostname or IP address, not a URL.") from None
+            if not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username or has_port:
+                raise ValueError("Grange host must be a hostname or IP address, not a URL.")
         self.port = port
+        self.host = host
         self._lock = threading.Lock()
         self._sock: socket.socket | None = None   # the socket a question is out on, for `close` to
         self._closed = False                      # wake. Read and set under the lock alone
@@ -178,7 +192,7 @@ class Grange:
         """The team's picture. With `after`, the cursor of the last answer, the grange holds
         the question until the picture differs from that one, `wait` seconds at the most."""
         path = "/v1/agents" if after is None else f"/v1/agents?after={after}&wait={wait:g}"
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=wait + SLACK)
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=wait + SLACK)
         answer = None
         try:
             conn.connect()

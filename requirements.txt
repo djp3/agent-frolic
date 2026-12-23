@@ -8,3 +8,4 @@ textual==8.2.8
 keyring==25.7.0         # the system's store for secrets: the Keychain, the Secret Service (keychain.py)
 ngrok==1.7.0            # the tunnel GitHub's webhooks arrive through, run inside the app (tunnel.py)
 truststore==0.10.5      # HTTPS certificates judged by the system, not by a file in the Python it was built with
+python-dotenv==1.2.1    # launch-directory .env configuration (main.py)

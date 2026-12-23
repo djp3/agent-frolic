@@ -134,6 +134,27 @@ def test_only_this_machine_is_asked(monkeypatch):
     assert asked == [("127.0.0.1", 7788)]
 
 
+@pytest.mark.parametrize("configured_host", ["grange.local", "::1"])
+def test_configured_host_is_used_with_the_existing_port(serve, monkeypatch, configured_host):
+    stand_in = serve(answering(PICTURE))
+    connections = []
+    real_connection = grange.http.client.HTTPConnection
+
+    def connect(host, port, timeout):
+        connections.append((host, port))
+        return real_connection("127.0.0.1", port, timeout)
+
+    monkeypatch.setattr(grange.http.client, "HTTPConnection", connect)
+
+    assert Grange(stand_in.port, host=configured_host).read().grange == "djp3"
+    assert connections == [(configured_host, stand_in.port)]
+
+
+def test_grange_host_rejects_url_schemes_and_paths():
+    with pytest.raises(ValueError):
+        Grange(host="http://grange.local/api")
+
+
 def test_a_state_never_seen_before_is_kept_as_it_came(serve):
     body = {"cursor": 1, "grange": "djp3", "incarnation": 5, "granges": [
         {"grange": "djp3", "seen_age_s": 0, "farm_age_s": 1, "farm_stale": False,
