@@ -2276,11 +2276,14 @@ class Frolic(App):
         # Whose agent one is, is its lead agent's word and nobody else's: the grange checks no
         # account, so any lead agent may state an agent as the viewer's. Which ones do is said
         # here: the viewer knows their own, and an agent on the board that is not theirs came
-        # from one of these.
+        # from one of these. With more than one group each is named with where it speaks:
+        # an id is one group's, and another group may have given the same one to someone else.
         me = self.identity.login.lower() if self.identity is not None else ""
-        mine = list(dict.fromkeys(agent.lead for agent in self.reported if agent.lead and agent.owner.lower() == me))
+        mine = [lead for lead in reading.speaking() if any(agent.owner.lower() == me for agent in lead.agents)]
         if mine:
-            out.append(cut(f" · yours stated by {', '.join(mine)}", max(0, room - len(said))), style=INK2)
+            names = [lead.lead if groups < 2 else f"{lead.lead} in {' and '.join(reading.where(lead))}"
+                     for lead in mine]
+            out.append(cut(f" · yours stated by {', '.join(names)}", max(0, room - len(said))), style=INK2)
         if self.grange_state != "ok":
             out.append(f" · as of {age(self.grange_read_at)} ago", style=MUTED)
         here, _, alone = self.agents_told()

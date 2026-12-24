@@ -12,14 +12,17 @@ below goes to 127.0.0.1 and nowhere else, whatever the settings say.
   • ONE QUESTION. GET /v1/agents?after=<cursor>&wait=<seconds>. The answer is always the
     whole picture: every group the grange carries, and in each every lead agent it holds a
     statement of, with its agents (github_account, agent_name, state). There are no
-    deltas: a new answer replaces the last. Only what the app shows is read from it: each
-    lead agent's key and the numbers of its statement are left be.
+    deltas: a new answer replaces the last. Only what the app shows is read from it: the
+    numbers of each lead agent's key and statement are left be, and of its key only what
+    tells it from another's.
   • THE FORM OF AGENT-GRANGE 1.2.0, AND NO OTHER. Before that release the answer listed
     granges, each with what its agent-farm had reported. Such an answer is not read: it
     says the grange is out of date, as a grange says of itself when it is (`older`).
-  • A LEAD AGENT IN SEVERAL GROUPS IS READ ONCE. It is listed in each group it speaks in,
-    with the same agents: read in each, every one of its sessions would be drawn more
-    than once. See `Reading.speaking`.
+  • A LEAD AGENT IN SEVERAL GROUPS IS READ ONCE, WHEN IT IS KNOWN TO BE ONE. It is listed
+    in each group it speaks in, with the same agents: read in each, every one of its
+    sessions would be drawn more than once. An id does not say it is one: each group's
+    super user gives out that group's ids, and may give one that another group has. Its
+    key does: nobody else can sign with it. See `Reading.speaking`.
   • NOTHING HERE SAYS A LEAD AGENT HAS GONE QUIET. What it stated stands until the time it
     signed into it, and then the grange drops it: its agents leave the picture with the
     next answer, and until then they are as it last said.
@@ -54,6 +57,7 @@ answers anyone on this computer.
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import logging
@@ -107,13 +111,15 @@ class Reported:
 @dataclass(frozen=True)
 class Lead:
     """One lead agent in one group, and the agents it states there. The answer says more of
-    each (its key, and the numbers of its key and its statement): nothing here shows those,
-    so they are not read. What is read from outside is what can be wrong."""
+    each (the numbers of its key and its statement, and who signed its key): nothing here
+    shows those, so they are not read. What is read from outside is what can be wrong."""
     group: str
-    lead: str                     # its id
+    lead: str                     # its id: its group's super user gave it, and another group's may
+                                  # have given the same one to someone else
     expires_at: int               # when what it states stops standing, in milliseconds since 1970 as
                                   # it signed it; 0 for what is not such a time. Read only to choose
     agents: tuple[Reported, ...]  # between two statements of one lead agent (`Reading.speaking`)
+    key: str = ""                 # what its public key is known by (`_key`): "" when the answer has none
 
 
 @dataclass(frozen=True)
@@ -129,14 +135,32 @@ class Reading:
         signed last, for a lead agent that gives each the same time to stand. So a change
         shows as soon as it has reached this grange in any one of those groups.
 
-        A lead agent is known by its id, here as on the board. Two programs given one id in
-        two groups are read as one, and the agents of the other are not shown."""
-        chosen: dict[str, Lead] = {}
-        for lead in self.leads:
-            held = chosen.get(lead.lead)
+        Two entries are one lead agent when they have one id and one public key. The id
+        alone does not say so. A group's ids are its super user's to give, and that person
+        is trusted for that group and no further: were the id enough, they could sign a key
+        of their own under an id of another group's, state what they liked with it, and
+        have that shown in place of what the other lead agent states. As it is they can
+        add to the board, as any lead agent can, and take nothing off it. With the key it
+        is the lead agent's own doing: a statement is signed with the key its entry names
+        (the grange has checked that), and only its holder can sign.
+
+        So a program that has a different id or a different key in each group is listed
+        as two, and each of its sessions is drawn twice: nothing in the answer says they
+        are one. An entry with no key to know it by is nobody but itself."""
+        chosen: dict[object, Lead] = {}
+        for at, lead in enumerate(self.leads):
+            who = (lead.lead, lead.key) if lead.key else at
+            held = chosen.get(who)
             if held is None or lead.expires_at > held.expires_at:
-                chosen[lead.lead] = lead          # in the place of the first: a dict keeps a key's place
+                chosen[who] = lead                # in the place of the first: a dict keeps a key's place
         return list(chosen.values())
+
+    def where(self, lead: Lead) -> tuple[str, ...]:
+        """The groups a lead agent speaks in, as `speaking` knows it for one: every group
+        that lists its id with its key."""
+        if not lead.key:
+            return (lead.group,)
+        return tuple(one.group for one in self.leads if (one.lead, one.key) == (lead.lead, lead.key))
 
     def reported(self) -> list[Reported]:
         """Every agent of every lead agent, each lead agent's once, in the order they were stated."""
@@ -180,6 +204,16 @@ def _moment(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MOMENT_MOST else 0
 
 
+def _key(entry: object) -> str:
+    """What a lead agent's public key is known by, from its key entry: a digest of the key
+    as the entry writes it, which is as its super user signed it. "" for an entry that has
+    none. The key is some thousands of characters, and nothing here needs more of it than
+    whether two are the same."""
+    signed = entry.get("signed") if isinstance(entry, dict) else None
+    public = signed.get("public_key") if isinstance(signed, dict) else None
+    return hashlib.sha256(public.encode()).hexdigest() if isinstance(public, str) and public else ""
+
+
 def parse(data: object) -> Reading:
     """The grange's answer as a Reading. An answer that is not one is "trouble", and one in
     the form from before release 1.2.0 says the grange is out of date (`older`). Inside
@@ -210,7 +244,7 @@ def parse(data: object) -> Reading:
                 state = _text(one.get("state"))
                 if owner and LOGIN.fullmatch(owner) and name is not None and state is not None:
                     agents.append(Reported(owner, name, state, lead))
-            leads.append(Lead(group, lead, _moment(said.get("expires_at")), tuple(agents)))
+            leads.append(Lead(group, lead, _moment(said.get("expires_at")), tuple(agents), _key(said.get("key"))))
     return Reading(cursor, _text(data.get("grange")) or "", tuple(groups), tuple(leads))
 
 

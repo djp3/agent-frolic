@@ -241,11 +241,13 @@ SOON = 1798034700000              # when a stand-in's statement stops standing: 
 def team(*agents, cursor=1, groups=("default",)):
     """A grange's answer, from this Mac's grange (djp3's): a lead agent for djp3 and one
     for each other owner among `agents`, each (owner, name, state), named "<owner>-farm"
-    and stating that owner's agents. Every one of them speaks in each of `groups`."""
+    and stating that owner's agents. Every one of them speaks in each of `groups`, with
+    the one key."""
     owners = ["djp3"] + sorted({owner for owner, _, _ in agents} - {"djp3"})
     return Reading(cursor, "djp3", tuple(groups), tuple(
         Lead(group, f"{owner}-farm", SOON,
-             tuple(Reported(o, name, state, f"{owner}-farm") for o, name, state in agents if o == owner))
+             tuple(Reported(o, name, state, f"{owner}-farm") for o, name, state in agents if o == owner),
+             f"the key of {owner}-farm")
         for group in groups for owner in owners))
 
 

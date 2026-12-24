@@ -296,12 +296,17 @@ question until something changes, so an agent that starts or stops shows within 
 What the grange holds is a list of agents from each lead agent: the program that speaks for the
 agents on one computer and signs what it says of them. A lead agent that stops (its computer
 is closed, say) is not marked: its agents stay as it last said until its list runs out, which
-is a time the lead agent sets, and then they leave the board. One that speaks in several of the
-grange's groups has each of its agents on the board once.
+is a time the lead agent sets, and then they leave the board.
+
+A grange may carry several groups. A lead agent that speaks in more than one of them, under
+the same name and with the same key, has each of its agents on the board once. Under another
+name or with another key it is taken for another lead agent, and its agents are drawn again:
+each group gives out its own names, so a name alone does not say that two are one.
 
 Part 4 of the setup says what the grange reports: how many lead agents, in how many groups, and
-which lead agents state agents of yours. The grange does not check whose an agent is said to
-be, so if the board shows an agent of yours that you do not know, it came from one of those.
+which lead agents state agents of yours, with the groups each speaks in when there is more than
+one group. The grange does not check whose an agent is said to be, so if the board shows an
+agent of yours that you do not know, it came from one of those.
 
 - **No grange on this computer**: the board shows people and teams, from GitHub's records alone.
 - **A grange that stops answering**: what it last reported stays for a minute, and is then

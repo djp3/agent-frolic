@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The agent-grange on this Mac, asked for the team's agents: a small server stands in for it."""
+import hashlib
 import json
 import socket
 import threading
@@ -13,17 +14,26 @@ import grange
 from grange import Grange, GrangeError, Lead, Reading, Reported, Watch
 
 SOON, LATER = 1798034700000, 1798034800000     # when a statement stops standing: 14:05:00 and 14:06:40 UTC
-KEY = {"format_version": 1, "group": "default", "lead_agent": "djp3-farm", "key_serial": 1,
-       "public_key": "cHVibGlj", "sig": "c2lnbmVk"}                 # a key entry: nothing of it is read
-
-
 def agent(owner, name, state):
     return {"github_account": owner, "agent_name": name, "state": state}
 
 
-def lead(its_id, *agents, expires_at=SOON, **more):
+def entry(public, its_id="djp3-farm", group="default"):
+    """A key entry as the grange gives it: what its group's super user signed, and the signature."""
+    return {"signed": {"format_version": 1, "group": group, "lead_agent": its_id, "key_serial": 1,
+                       "public_key": public}, "sig": "c2lnbmVk"}
+
+
+def lead(its_id, *agents, expires_at=SOON, public=None, **more):
+    """A lead agent on the board. Its public key is its own, the same wherever it speaks,
+    unless `public` says otherwise."""
     return {"lead_agent": its_id, "key_serial": 1, "statement_serial": 12, "expires_at": expires_at,
-            "key": KEY, "agents": list(agents), **more}
+            "key": entry(public or f"ml-dsa-44:{its_id}", its_id), "agents": list(agents), **more}
+
+
+def known(its_id, public=None):
+    """What that lead agent's key is known by (Lead.key)."""
+    return hashlib.sha256((public or f"ml-dsa-44:{its_id}").encode()).hexdigest()
 
 
 def picture(*groups, cursor=1, **more):
@@ -122,9 +132,11 @@ def test_the_whole_picture_is_read_each_lead_agent_with_its_agents(serve):
     got = Grange(serve(answering(PICTURE)).port).read()
     assert (got.cursor, got.grange, got.groups) == (9124, "djp3", ("default",))
     assert got.leads == (
-        Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98 fix tests", "busy", "djp3-farm"),)),
+        Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98 fix tests", "busy", "djp3-farm"),),
+             known("djp3-farm")),
         Lead("default", "mira-farm", SOON, (Reported("mira", "proj-12-pr-7 docs", "idle", "mira-farm"),
-                                            Reported("mira", "proj-12-pr-9 review", "waiting", "mira-farm"))))
+                                            Reported("mira", "proj-12-pr-9 review", "waiting", "mira-farm")),
+             known("mira-farm")))
     assert [(a.owner, a.state) for a in got.reported()] == [("djp3", "busy"), ("mira", "idle"), ("mira", "waiting")]
 
 
@@ -181,6 +193,50 @@ def test_two_lead_agents_are_two_whatever_they_state():
     one = agent("djp3", "acme-web-pr-98", "busy")
     got = grange.parse(picture(("default", lead("djp3-farm", one), lead("djp3-desk", one))))
     assert [a.lead for a in got.reported()] == ["djp3-farm", "djp3-desk"]
+
+
+def test_a_lead_agent_of_another_group_with_the_same_id_and_another_key_takes_nothing_off_the_board():
+    """A group's ids are its super user's to give, and that person is trusted for that group
+    alone. Read as one by the id, a key of theirs under another group's id would have its
+    list shown in place of the true one, for as long as they chose to let it stand."""
+    true = lead("mira-farm", agent("mira", "acme-web-pr-7", "busy"))
+    false = lead("mira-farm", agent("djp3", "acme-web-pr-98 not mine", "idle"), public="ml-dsa-44:another",
+                 expires_at=SOON + 72 * 3600 * 1000)
+    for groups in ((("default", true), ("staging", false)), (("default", false), ("staging", true))):
+        got = grange.parse(picture(*groups))
+        assert len(got.speaking()) == 2
+        assert sorted(a.name for a in got.reported()) == ["acme-web-pr-7", "acme-web-pr-98 not mine"]
+        assert [got.where(one) for one in got.speaking()] == [("default",), ("staging",)]
+
+
+def test_one_key_under_two_ids_is_two_lead_agents():
+    """One key lent to two programs, or one program named twice: the answer does not say which."""
+    mine = agent("djp3", "acme-web-pr-98", "busy")
+    got = grange.parse(picture(("default", lead("djp3-farm", mine, public="ml-dsa-44:one")),
+                               ("staging", lead("djp3-laptop", mine, public="ml-dsa-44:one"))))
+    assert [a.lead for a in got.reported()] == ["djp3-farm", "djp3-laptop"]
+
+
+def test_the_groups_a_lead_agent_speaks_in_are_those_that_list_its_id_with_its_key():
+    mine = agent("djp3", "acme-web-pr-98", "busy")
+    got = grange.parse(picture(("default", lead("djp3-farm", mine)),
+                               ("other", lead("djp3-farm", mine, public="ml-dsa-44:another")),
+                               ("staging", lead("djp3-farm", mine, expires_at=LATER))))
+    one, other = got.speaking()
+    assert (one.group, got.where(one)) == ("staging", ("default", "staging"))
+    assert (other.group, got.where(other)) == ("other", ("other",))
+
+
+@pytest.mark.parametrize("key", [None, "a key", [], {}, {"signed": None}, {"signed": {}}, {"signed": "a key"},
+                                 {"signed": {"public_key": 7}}, {"signed": {"public_key": ""}},
+                                 {"public_key": "ml-dsa-44:djp3-farm"}])
+def test_a_lead_agent_with_no_key_to_know_it_by_is_nobody_but_itself(key):
+    """Two such entries with one id are two: nothing says they are one."""
+    mine = agent("djp3", "acme-web-pr-98", "busy")
+    got = grange.parse(picture(("default", lead("djp3-farm", mine, key=key)),
+                               ("staging", lead("djp3-farm", mine, key=key))))
+    assert [one.key for one in got.leads] == ["", ""] and len(got.reported()) == 2
+    assert [got.where(one) for one in got.speaking()] == [("default",), ("staging",)]
 
 
 @pytest.mark.parametrize("expires_at", [None, "soon", True, -5, 0, 1.5, [SOON], 10 ** 400])
@@ -375,24 +431,31 @@ def test_an_answer_nested_too_deep_to_read_is_trouble_and_not_a_failure_of_the_a
 
 
 def test_what_the_app_does_not_show_is_not_read_so_nothing_in_it_can_void_the_answer(serve):
-    """A lead agent's key, the numbers of its key and its statement, and the grange's restart
-    count: whatever they hold."""
-    said = lead("djp3-farm", agent("djp3", "acme-web-pr-98", "busy"), key=["not", "a", "key"],
+    """The numbers of a lead agent's key and its statement, the rest of its key entry, and the
+    grange's restart count: whatever they hold."""
+    odd = {"signed": {"format_version": [1], "group": 7, "lead_agent": None, "key_serial": 10 ** 400,
+                      "public_key": "ml-dsa-44:djp3-farm"}, "sig": {"not": "a signature"}}
+    said = lead("djp3-farm", agent("djp3", "acme-web-pr-98", "busy"), key=odd,
                 key_serial=10 ** 400, statement_serial={"not": "a number"})
     got = Grange(serve(answering(picture(("default", said), incarnation=[10 ** 400]))).port).read()
     assert got == Reading(1, "djp3", ("default",), (
-        Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98", "busy", "djp3-farm"),)),))
+        Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98", "busy", "djp3-farm"),),
+             known("djp3-farm")),))
     kept = {name for cls in (Reported, Lead, Reading) for name in cls.__dataclass_fields__}
-    assert not {"key", "key_serial", "statement_serial", "incarnation"} & kept
+    assert not {"key_serial", "statement_serial", "sig", "incarnation"} & kept
 
 
 def test_a_key_as_long_as_they_are_is_no_trouble(serve):
     """Each lead agent's key entry is some thousands of characters, and the answer has one for each."""
-    long = dict(KEY, public_key="A" * 1750, sig="B" * 3228)
-    body = picture(("default", *(lead(f"lead-{i}", agent("djp3", f"acme-web-pr-{i}", "busy"), key=long)
+    def long(i):
+        return dict(entry(f"ml-dsa-44:{i:04d}" + "A" * 1750, f"lead-{i}"), sig="B" * 3228)
+
+    body = picture(("default", *(lead(f"lead-{i}", agent("djp3", f"acme-web-pr-{i}", "busy"), key=long(i))
                                  for i in range(100))))
     assert len(json.dumps(body)) > 500_000
-    assert len(Grange(serve(answering(body)).port).read().reported()) == 100
+    got = Grange(serve(answering(body)).port).read()
+    assert len(got.reported()) == 100 and len({one.key for one in got.leads}) == 100
+    assert all(len(one.key) == 64 for one in got.leads)             # known by a digest: the key is not kept
 
 
 # ---- a grange from before release 1.2.0 --------------------------------------------------

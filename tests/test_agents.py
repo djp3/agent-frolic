@@ -1576,9 +1576,32 @@ async def test_a_lead_agent_that_speaks_in_two_groups_has_each_of_its_agents_on_
         assert [a.serial for a in app.board.pic.agents[("o/app", 98)]] == ["01"]
         await to_setup(app, pilot)
         drawn = screen(app)
-        assert "team      3 lead agents in 2 groups" in drawn
+        assert "team      3 lead agents in 2 groups · yours stated by djp3-farm in default and staging" in drawn
         assert "4 reported · 2 on the pull requests shown here" in drawn
         assert [said for _, said, _ in app.lines].count("agent-grange answers: 3 lead agents, 4 agents") == 1
+
+
+@drive
+async def test_a_lead_agent_of_another_group_with_the_same_id_takes_nothing_off_the_board(isolated):
+    """A group's ids are its super user's to give. One that another group gave to someone
+    else, with another key, is another lead agent: its agents are added, as any lead agent's
+    are, and the setup tells the two apart by where each speaks."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await settle(app, pilot)
+        true = Lead("default", "djp3-farm", SOON, (Reported("djp3", "o-app-pr-98 fix tests", "busy", "djp3-farm"),),
+                    "the key of djp3-farm")
+        false = Lead("staging", "djp3-farm", SOON + 72 * 3600 * 1000,
+                     (Reported("djp3", "o-app-pr-99 not mine", "idle", "djp3-farm"),), "another key")
+        FakeGrange.answers.put(Reading(1, "djp3", ("default", "staging"), (true, false)))
+        await until(pilot, lambda: app.reported)
+        assert [a.name for a in app.reported] == ["o-app-pr-98 fix tests", "o-app-pr-99 not mine"]
+        agents = app.board.pic.agents
+        assert [a.state for a in agents[("o/app", 98)]] == ["working"] and len(agents[("o/app", 99)]) == 1
+        await to_setup(app, pilot)
+        assert ("team      2 lead agents in 2 groups · yours stated by djp3-farm in default, djp3-farm in staging"
+                in screen(app))
 
 
 @drive
