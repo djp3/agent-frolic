@@ -40,8 +40,9 @@ anyone else's, as if there were no teams.
 The team's agents come from the agent-grange on this computer (grange.py), asked on 127.0.0.1
 alone, from mount to unmount, by a thread of its own: each question is held by the grange
 until its picture changes, so an agent that starts or stops shows within moments. Each
-answer is the whole picture and replaces the last; the board's picture puts each agent on
-the pull request its name says (picture.placed). A Mac with no grange is no trouble: the
+answer is the whole picture and replaces the last: each lead agent's list of its agents, as
+agent-grange 1.2.0 and later give it. The board's picture puts each agent on the pull
+request its name says (picture.placed). A Mac with no grange is no trouble: the
 board is then of people and teams alone. When a grange that was answering stops, what it
 last reported stays for a minute and is then let go: the thread that asks keeps that
 minute, and says when it is over.
@@ -666,8 +667,8 @@ class Frolic(App):
         self.grange_reading, self.grange_read_at = reading, time.time()
         self.reported = tuple(reading.reported())
         if back:
-            granges, agents = len(reading.granges), len(self.reported)
-            self.say(f"agent-grange answers: {granges} grange{'' if granges == 1 else 's'}, "
+            leads, agents = len(reading.speaking()), len(self.reported)
+            self.say(f"agent-grange answers: {leads} lead agent{'' if leads == 1 else 's'}, "
                      f"{agents} agent{'' if agents == 1 else 's'}")
         self.draw()
 
@@ -2257,7 +2258,7 @@ class Frolic(App):
             why = "out of date" + (f": {wrong.why}" if wrong.why else "")
             out.append("✗ ", style=CRIT).append(cut(why, room), style=INK)
             out.append("\n   to fix    ", style=MUTED)
-            fix, where = wrong.fix or "update it", "   in the grange's folder: it answers nothing until then"
+            fix, where = wrong.fix or "update it", "   in the grange's folder: no agents are shown until then"
             fix = cut(fix, room + 2)                          # this line has no mark before it
             out.append(fix, style=INK)
             out.append(where if cell_len(fix) + len(where) <= room + 2 else "", style=MUTED)
@@ -2265,12 +2266,21 @@ class Frolic(App):
             out.append("✗ ", style=CRIT).append(cut(wrong.said, room), style=INK)
         if reading is None:
             return out
-        quiet_farms = sum(farm.farm_stale for farm in reading.granges)
-        granges = len(reading.granges)
+        # Who speaks for the agents: each lead agent once, in however many of the grange's groups
+        # it speaks. A lead agent that has stopped is not among them once what it stated has
+        # run out, and is as it last said until then: the grange says no more of it than that.
+        leads, groups = len(reading.speaking()), len(reading.groups)
         out.append("\n   team      ", style=MUTED)
-        out.append(f"{granges} grange{'' if granges == 1 else 's'}", style=INK2)
-        if quiet_farms:
-            out.append(f" · {quiet_farms} with no word from its agent-farm", style=INK)
+        said = f"{leads} lead agent{'' if leads == 1 else 's'} in {groups} group{'' if groups == 1 else 's'}"
+        out.append(said, style=INK2)
+        # Whose agent one is, is its lead agent's word and nobody else's: the grange checks no
+        # account, so any lead agent may state an agent as the viewer's. Which ones do is said
+        # here: the viewer knows their own, and an agent on the board that is not theirs came
+        # from one of these.
+        me = self.identity.login.lower() if self.identity is not None else ""
+        mine = list(dict.fromkeys(agent.lead for agent in self.reported if agent.lead and agent.owner.lower() == me))
+        if mine:
+            out.append(cut(f" · yours stated by {', '.join(mine)}", max(0, room - len(said))), style=INK2)
         if self.grange_state != "ok":
             out.append(f" · as of {age(self.grange_read_at)} ago", style=MUTED)
         here, _, alone = self.agents_told()

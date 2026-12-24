@@ -10,15 +10,42 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import grange
-from grange import Farm, Grange, GrangeError, Reading, Reported, Watch
+from grange import Grange, GrangeError, Lead, Reading, Reported, Watch
 
-PICTURE = {
+SOON, LATER = 1798034700000, 1798034800000     # when a statement stops standing: 14:05:00 and 14:06:40 UTC
+KEY = {"format_version": 1, "group": "default", "lead_agent": "djp3-farm", "key_serial": 1,
+       "public_key": "cHVibGlj", "sig": "c2lnbmVk"}                 # a key entry: nothing of it is read
+
+
+def agent(owner, name, state):
+    return {"github_account": owner, "agent_name": name, "state": state}
+
+
+def lead(its_id, *agents, expires_at=SOON, **more):
+    return {"lead_agent": its_id, "key_serial": 1, "statement_serial": 12, "expires_at": expires_at,
+            "key": KEY, "agents": list(agents), **more}
+
+
+def picture(*groups, cursor=1, **more):
+    """An answer of agent-grange 1.2.0: `groups` are (name, lead agent, …)."""
+    return {"cursor": cursor, "grange": "djp3", "incarnation": 1763323200123,
+            "groups": [{"name": name, "lead_agents": list(leads)} for name, *leads in groups], **more}
+
+
+def one_agent(owner="djp3", name="acme-web-pr-98", state="busy"):
+    """An answer with that one agent in it, stated by djp3-farm."""
+    return picture(("default", lead("djp3-farm", agent(owner, name, state))))
+
+
+PICTURE = picture(("default",
+                   lead("djp3-farm", agent("djp3", "acme-web-pr-98 fix tests", "busy")),
+                   lead("mira-farm", agent("mira", "proj-12-pr-7 docs", "idle"),
+                        agent("mira", "proj-12-pr-9 review", "waiting"))), cursor=9124)
+BEFORE = {                        # as agent-grange answered before release 1.2.0
     "cursor": 9124, "grange": "djp3", "incarnation": 1763323200123,
     "granges": [
         {"grange": "djp3", "seen_age_s": 0.0, "farm_age_s": 7.2, "farm_stale": False,
          "agents": [{"owner": "djp3", "name": "acme-web-pr-98 fix tests", "state": "busy"}]},
-        {"grange": "mira", "seen_age_s": 2.4, "farm_age_s": 95.0, "farm_stale": True,
-         "agents": [{"owner": "mira", "name": "proj-12-pr-7 docs", "state": "idle"}]},
     ],
 }
 
@@ -91,19 +118,82 @@ def free_port() -> int:
 
 # ---- the answer ------------------------------------------------------------------------
 
-def test_the_whole_picture_is_read_this_macs_grange_first(serve):
+def test_the_whole_picture_is_read_each_lead_agent_with_its_agents(serve):
     got = Grange(serve(answering(PICTURE)).port).read()
-    assert (got.cursor, got.grange) == (9124, "djp3")
-    assert got.granges == (
-        Farm("djp3", False, (Reported("djp3", "acme-web-pr-98 fix tests", "busy"),)),
-        Farm("mira", True, (Reported("mira", "proj-12-pr-7 docs", "idle", stale=True),)))
-    assert [(a.owner, a.state) for a in got.reported()] == [("djp3", "busy"), ("mira", "idle")]
+    assert (got.cursor, got.grange, got.groups) == (9124, "djp3", ("default",))
+    assert got.leads == (
+        Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98 fix tests", "busy", "djp3-farm"),)),
+        Lead("default", "mira-farm", SOON, (Reported("mira", "proj-12-pr-7 docs", "idle", "mira-farm"),
+                                            Reported("mira", "proj-12-pr-9 review", "waiting", "mira-farm"))))
+    assert [(a.owner, a.state) for a in got.reported()] == [("djp3", "busy"), ("mira", "idle"), ("mira", "waiting")]
 
 
-def test_an_agent_of_a_farm_gone_quiet_is_marked_as_its_last_word(serve):
+def test_each_agent_keeps_the_lead_agent_that_states_it(serve):
+    """The grange checks no account: who says an agent is someone's is all that stands behind it."""
     got = Grange(serve(answering(PICTURE)).port).read()
-    assert [a.stale for a in got.reported()] == [False, True]
+    assert [a.lead for a in got.reported()] == ["djp3-farm", "mira-farm", "mira-farm"]
+    said = picture(("default", lead("mira-farm", agent("djp3", "acme-web-pr-98", "busy"))))
+    assert grange.parse(said).reported() == [Reported("djp3", "acme-web-pr-98", "busy", "mira-farm")]
 
+
+def test_a_group_with_nobody_in_it_is_a_group_all_the_same():
+    got = grange.parse(picture(("default",), ("staging",)))
+    assert (got.groups, got.leads, got.reported()) == (("default", "staging"), (), [])
+
+
+def test_a_picture_of_no_groups_is_a_picture():
+    assert grange.parse({"cursor": 1, "groups": []}) == Reading(1, "", (), ())
+
+
+# ---- a lead agent in several groups ------------------------------------------------------
+
+def test_a_lead_agent_that_speaks_in_two_groups_is_read_once():
+    mine = lead("djp3-farm", agent("djp3", "acme-web-pr-98", "busy"), agent("djp3", "acme-web-pr-99", "idle"))
+    got = grange.parse(picture(("default", mine), ("staging", mine)))
+    assert [(one.group, one.lead) for one in got.leads] == [("default", "djp3-farm"), ("staging", "djp3-farm")]
+    assert [one.group for one in got.speaking()] == ["default"]
+    assert [a.name for a in got.reported()] == ["acme-web-pr-98", "acme-web-pr-99"]
+
+
+def test_of_a_lead_agents_statements_the_one_that_stands_longest_is_read():
+    """It is the one signed last: a change that has reached one group shows, whichever group that is."""
+    was, now = agent("djp3", "acme-web-pr-98", "busy"), agent("djp3", "acme-web-pr-98", "idle")
+    newer_second = grange.parse(picture(("default", lead("djp3-farm", was)),
+                                        ("staging", lead("djp3-farm", now, expires_at=LATER))))
+    newer_first = grange.parse(picture(("default", lead("djp3-farm", now, expires_at=LATER)),
+                                       ("staging", lead("djp3-farm", was))))
+    assert [a.state for a in newer_second.reported()] == [a.state for a in newer_first.reported()] == ["idle"]
+    alike = grange.parse(picture(("default", lead("djp3-farm", was)), ("staging", lead("djp3-farm", now))))
+    assert [a.state for a in alike.reported()] == ["busy"]             # neither is later: the first listed
+
+
+def test_a_lead_agent_read_once_keeps_its_place_among_the_others():
+    mine, theirs = agent("djp3", "acme-web-pr-98", "busy"), agent("mira", "acme-web-pr-7", "busy")
+    got = grange.parse(picture(("default", lead("djp3-farm", mine), lead("mira-farm", theirs)),
+                               ("staging", lead("djp3-farm", mine, expires_at=LATER), lead("zed-farm"))))
+    assert [(one.lead, one.group) for one in got.speaking()] == [
+        ("djp3-farm", "staging"), ("mira-farm", "default"), ("zed-farm", "staging")]
+    assert [a.owner for a in got.reported()] == ["djp3", "mira"]
+
+
+def test_two_lead_agents_are_two_whatever_they_state():
+    """Two that state the same session are not known to mean the same one."""
+    one = agent("djp3", "acme-web-pr-98", "busy")
+    got = grange.parse(picture(("default", lead("djp3-farm", one), lead("djp3-desk", one))))
+    assert [a.lead for a in got.reported()] == ["djp3-farm", "djp3-desk"]
+
+
+@pytest.mark.parametrize("expires_at", [None, "soon", True, -5, 0, 1.5, [SOON], 10 ** 400])
+def test_a_time_that_is_not_one_loses_to_any_that_is_and_voids_nothing(expires_at):
+    was, now = agent("djp3", "acme-web-pr-98", "busy"), agent("djp3", "acme-web-pr-98", "idle")
+    odd = lead("djp3-farm", was, expires_at=expires_at)
+    alone = grange.parse(picture(("default", odd)))
+    assert alone.reported() == [Reported("djp3", "acme-web-pr-98", "busy", "djp3-farm")]
+    got = grange.parse(picture(("default", odd), ("staging", lead("djp3-farm", now, expires_at=1))))
+    assert [a.state for a in got.reported()] == ["idle"]
+
+
+# ---- the question ------------------------------------------------------------------------
 
 def test_the_first_question_has_no_cursor_and_the_next_carries_the_last(serve):
     stand_in = serve(answering(PICTURE))
@@ -134,67 +224,69 @@ def test_only_this_machine_is_asked(monkeypatch):
     assert asked == [("127.0.0.1", 7788)]
 
 
+# ---- what is in it is from outside -------------------------------------------------------
+
 def test_a_state_never_seen_before_is_kept_as_it_came(serve):
-    body = {"cursor": 1, "grange": "djp3", "incarnation": 5, "granges": [
-        {"grange": "djp3", "seen_age_s": 0, "farm_age_s": 1, "farm_stale": False,
-         "agents": [{"owner": "djp3", "name": "proj-1-pr-2", "state": "pondering"}]}]}
-    assert Grange(serve(answering(body)).port).read().reported() == [Reported("djp3", "proj-1-pr-2", "pondering")]
+    got = Grange(serve(answering(one_agent(name="proj-1-pr-2", state="pondering"))).port).read()
+    assert got.reported() == [Reported("djp3", "proj-1-pr-2", "pondering", "djp3-farm")]
 
 
 def test_two_agents_alike_are_two_agents(serve):
-    one = {"owner": "djp3", "name": "proj-1-pr-2", "state": "busy"}
-    body = {"cursor": 1, "grange": "djp3", "incarnation": 5, "granges": [
-        {"grange": "djp3", "seen_age_s": 0, "farm_age_s": 1, "farm_stale": False, "agents": [one, one]}]}
+    one = agent("djp3", "proj-1-pr-2", "busy")
+    body = picture(("default", lead("djp3-farm", one, one)))
     assert len(Grange(serve(answering(body)).port).read().reported()) == 2
 
 
 def test_what_is_not_shaped_as_it_should_be_is_left_out():
-    got = grange.parse({"cursor": 3, "grange": 7, "incarnation": "soon", "granges": [
-        "a grange", {"seen_age_s": 1}, {"grange": 12},
-        {"grange": "djp3", "seen_age_s": -4, "farm_age_s": None, "farm_stale": "yes", "agents": [
-            "an agent", {"owner": "djp3", "name": "proj-1-pr-2"}, {"owner": "", "name": "n", "state": "busy"},
-            {"owner": "djp3", "name": 98, "state": "busy"}, {"owner": "djp3", "name": "proj-1-pr-2", "state": None},
-            {"owner": "djp3", "name": "proj-1-pr-2", "state": "busy", "path": "/Users/djp3/secret"}]},
-        {"grange": "mira", "seen_age_s": True, "farm_age_s": float("nan"), "farm_stale": True, "agents": "none"}]})
-    assert (got.cursor, got.grange) == (3, "")
-    assert got.granges == (Farm("djp3", False, (Reported("djp3", "proj-1-pr-2", "busy"),)),
-                           Farm("mira", True, ()))
+    got = grange.parse({"cursor": 3, "grange": 7, "incarnation": "soon", "groups": [
+        "a group", {"lead_agents": []}, {"name": 12, "lead_agents": []}, {"name": "", "lead_agents": []},
+        {"name": "default", "lead_agents": [
+            "a lead agent", {"agents": []}, {"lead_agent": 12, "agents": []}, {"lead_agent": " ", "agents": []},
+            {"lead_agent": "djp3-farm", "key_serial": "one", "statement_serial": None, "expires_at": SOON, "agents": [
+                "an agent", {"github_account": "djp3", "agent_name": "proj-1-pr-2"},
+                {"github_account": "", "agent_name": "n", "state": "busy"},
+                {"github_account": "djp3", "agent_name": 98, "state": "busy"},
+                {"github_account": "djp3", "agent_name": "proj-1-pr-2", "state": None},
+                {"owner": "djp3", "name": "proj-1-pr-2", "state": "busy"},       # as it was named before 1.2.0
+                {"github_account": "djp3", "agent_name": "proj-1-pr-2", "state": "busy", "path": "/Users/djp3/secret"}]},
+            {"lead_agent": "mira-farm", "expires_at": SOON, "agents": "none"}]},
+        {"name": "staging", "lead_agents": "nobody"}]})
+    assert (got.cursor, got.grange, got.groups) == (3, "", ("default", "staging"))
+    assert got.leads == (Lead("default", "djp3-farm", SOON, (Reported("djp3", "proj-1-pr-2", "busy", "djp3-farm"),)),
+                         Lead("default", "mira-farm", SOON, ()))
 
 
-@pytest.mark.parametrize("body", [[], "a picture", None, {}, {"cursor": "9"}, {"cursor": True}, {"cursor": 1.5}])
+@pytest.mark.parametrize("body", [[], "a picture", None, {}, {"cursor": "9"}, {"cursor": True}, {"cursor": 1.5},
+                                  {"cursor": 1}, {"cursor": 1, "groups": {"default": []}},
+                                  {"cursor": 1, "groups": "default"}, {"cursor": 1, "granges": "djp3"}])
 def test_an_answer_that_is_not_a_picture_is_trouble(body):
     with pytest.raises(GrangeError) as caught:
         grange.parse(body)
     assert caught.value.kind == "trouble"
-
-
-def test_a_picture_of_no_granges_is_a_picture():
-    assert grange.parse({"cursor": 1}) == Reading(1, "", ())
+    assert caught.value.said == "The agent-grange on this Mac answered with something that is not its picture."
 
 
 def test_control_characters_are_taken_out_of_what_was_typed_elsewhere():
-    got = grange.parse({"cursor": 1, "grange": "dj\x1bp3", "granges": [{"grange": "mi\x07ra", "agents": [
-        {"owner": "mi‮ra", "name": "proj-1-pr-2 \x1b]52;c;aGk=\x07", "state": "bu\x00sy"}]}]})
-    assert got.grange == "djp3" and got.granges[0].grange == "mira"
-    assert got.reported() == [Reported("mira", "proj-1-pr-2 ]52;c;aGk=", "busy")]
+    got = grange.parse(picture(("de\x07fault", lead("mi\x07ra-farm", agent(
+        "mi\u202era", "proj-1-pr-2 \x1b]52;c;aGk=\x07", "bu\x00sy"))), grange="dj\x1bp3"))
+    assert (got.grange, got.groups, got.leads[0].lead) == ("djp3", ("default",), "mira-farm")
+    assert got.reported() == [Reported("mira", "proj-1-pr-2 ]52;c;aGk=", "busy", "mira-farm")]
 
 
 def test_a_newline_or_a_tab_in_a_field_becomes_a_space_so_each_stays_on_its_line():
     """Every one of these is drawn on one line of the board or the setup."""
-    got = grange.parse({"cursor": 1, "grange": "dj\tp3\n", "granges": [{"grange": "mi\r\nra", "agents": [
-        {"owner": " mira\n", "name": "acme-web-pr-98 fix\ntests\t\tnow \u2028 then", "state": "bu\nsy"}]}]})
-    assert (got.grange, got.granges[0].grange) == ("dj p3", "mi ra")
-    assert got.reported() == [Reported("mira", "acme-web-pr-98 fix tests now then", "bu sy")]
-    shown = [got.grange, got.granges[0].grange, *(part for a in got.reported() for part in (a.owner, a.name, a.state))]
+    got = grange.parse(picture(("de\tfault\n", lead("mi\r\nra", agent(
+        " mira\n", "acme-web-pr-98 fix\ntests\t\tnow \u2028 then", "bu\nsy"))), grange="dj\tp3\n"))
+    assert (got.grange, got.groups, got.leads[0].lead) == ("dj p3", ("de fault",), "mi ra")
+    assert got.reported() == [Reported("mira", "acme-web-pr-98 fix tests now then", "bu sy", "mi ra")]
+    shown = [got.grange, *got.groups, *(part for a in got.reported() for part in (a.owner, a.name, a.state, a.lead))]
     assert not any(c in text for text in shown for c in "\n\r\t")
     wrong = grange.out_of_date({"summary": "image is\n3 behind", "fix": "make update\t(then make up)"})
     assert (wrong.why, wrong.fix) == ("image is 3 behind", "make update (then make up)") and "\n" not in wrong.said
 
 
 def test_an_owner_of_nothing_but_white_space_is_no_owner():
-    got = grange.parse({"cursor": 1, "granges": [{"grange": "djp3", "agents": [
-        {"owner": " \n\t", "name": "acme-web-pr-98", "state": "busy"}]}]})
-    assert got.reported() == []
+    assert grange.parse(one_agent(owner=" \n\t")).reported() == []
 
 
 @pytest.mark.parametrize("owner", ["team/o/platform", "a hidden reviewer", "o/app", "-djp3", "djp3-", "dj--p3",
@@ -202,25 +294,22 @@ def test_an_owner_of_nothing_but_white_space_is_no_owner():
 def test_an_owner_that_is_not_shaped_as_a_github_login_is_no_owner(owner):
     """The picture uses an owner as a login: whose card the agent is on, whether a move is
     theirs. Taken as it came, "team/o/platform" would put an agent on that team's card."""
-    got = grange.parse({"cursor": 1, "granges": [{"grange": "djp3", "agents": [
-        {"owner": owner, "name": "acme-web-pr-98", "state": "busy"},
-        {"owner": "djp3", "name": "acme-web-pr-98", "state": "busy"}]}]})
-    assert got.reported() == [Reported("djp3", "acme-web-pr-98", "busy")]
+    got = grange.parse(picture(("default", lead("djp3-farm", agent(owner, "acme-web-pr-98", "busy"),
+                                                agent("djp3", "acme-web-pr-98", "busy")))))
+    assert got.reported() == [Reported("djp3", "acme-web-pr-98", "busy", "djp3-farm")]
 
 
 @pytest.mark.parametrize("owner", ["djp3", "DJP3", "d", "mira-k", "a1-b2-c3", "d" * 39,
                                    "mira_acme", "mira-k_acme", "m_a"])             # as an enterprise names its people
 def test_a_github_login_is_an_owner(owner):
-    got = grange.parse({"cursor": 1, "granges": [{"grange": "djp3", "agents": [
-        {"owner": owner, "name": "acme-web-pr-98", "state": "busy"}]}]})
-    assert [a.owner for a in got.reported()] == [owner]
+    assert [a.owner for a in grange.parse(one_agent(owner=owner)).reported()] == [owner]
 
 
 def test_a_field_is_held_to_the_granges_own_limit():
-    got = grange.parse({"cursor": 1, "granges": [{"grange": "g" * 999, "agents": [
-        {"owner": "djp3", "name": "n" * 999, "state": "s" * 999}]}]})
-    agent = got.reported()[0]
-    assert [len(got.granges[0].grange), len(agent.name), len(agent.state)] == [grange.FIELD] * 3
+    got = grange.parse(picture(("g" * 999, lead("l" * 999, agent("djp3", "n" * 999, "s" * 999)))))
+    one = got.reported()[0]
+    held = [got.groups[0], got.leads[0].lead, one.name, one.state, one.lead]
+    assert [len(text) for text in held] == [grange.FIELD] * 5
 
 
 # ---- what can be wrong -----------------------------------------------------------------
@@ -279,21 +368,47 @@ def test_any_other_refusal_is_trouble(serve, status):
 
 
 def test_an_answer_nested_too_deep_to_read_is_trouble_and_not_a_failure_of_the_apps_own(serve):
-    deep = b'{"cursor": 1, "granges": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+    deep = b'{"cursor": 1, "groups": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
     wrong = failure(Grange(serve(answering(deep)).port).read)
     assert wrong.kind == "trouble"
     assert wrong.said == "The agent-grange on this Mac answered with something that cannot be read (RecursionError)."
 
 
 def test_what_the_app_does_not_show_is_not_read_so_nothing_in_it_can_void_the_answer(serve):
-    """The ages of each grange and the restart count: whatever they hold."""
-    body = {"cursor": 1, "grange": "djp3", "incarnation": [10 ** 400], "granges": [
-        {"grange": "djp3", "seen_age_s": 10 ** 400, "farm_age_s": {"not": "a time"}, "farm_stale": False,
-         "agents": [{"owner": "djp3", "name": "acme-web-pr-98", "state": "busy"}]}]}
-    got = Grange(serve(answering(body)).port).read()
-    assert got == Reading(1, "djp3", (Farm("djp3", False, (Reported("djp3", "acme-web-pr-98", "busy"),)),))
-    kept = {name for cls in (Farm, Reading) for name in cls.__dataclass_fields__}
-    assert not {"seen_age_s", "farm_age_s", "incarnation"} & kept
+    """A lead agent's key, the numbers of its key and its statement, and the grange's restart
+    count: whatever they hold."""
+    said = lead("djp3-farm", agent("djp3", "acme-web-pr-98", "busy"), key=["not", "a", "key"],
+                key_serial=10 ** 400, statement_serial={"not": "a number"})
+    got = Grange(serve(answering(picture(("default", said), incarnation=[10 ** 400]))).port).read()
+    assert got == Reading(1, "djp3", ("default",), (
+        Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98", "busy", "djp3-farm"),)),))
+    kept = {name for cls in (Reported, Lead, Reading) for name in cls.__dataclass_fields__}
+    assert not {"key", "key_serial", "statement_serial", "incarnation"} & kept
+
+
+def test_a_key_as_long_as_they_are_is_no_trouble(serve):
+    """Each lead agent's key entry is some thousands of characters, and the answer has one for each."""
+    long = dict(KEY, public_key="A" * 1750, sig="B" * 3228)
+    body = picture(("default", *(lead(f"lead-{i}", agent("djp3", f"acme-web-pr-{i}", "busy"), key=long)
+                                 for i in range(100))))
+    assert len(json.dumps(body)) > 500_000
+    assert len(Grange(serve(answering(body)).port).read().reported()) == 100
+
+
+# ---- a grange from before release 1.2.0 --------------------------------------------------
+
+def test_an_answer_in_the_form_from_before_1_2_0_says_the_grange_is_out_of_date(serve):
+    """It listed granges, each with what its agent-farm reported. Nothing of it is read."""
+    wrong = failure(Grange(serve(answering(BEFORE)).port).read)
+    assert (wrong.kind, wrong.retry) == ("stale", grange.RETRY_DOWN)
+    assert (wrong.why, wrong.fix) == ("it answers as releases before 1.2.0 did", "make update")
+    assert wrong.said == ("The agent-grange on this Mac is out of date: it answers as releases before 1.2.0 did, "
+                          "and this agent-frolic reads 1.2.0 and later. To update it, in its folder: make update")
+
+
+def test_an_answer_with_both_forms_in_it_is_read_by_its_groups():
+    got = grange.parse(dict(BEFORE, groups=PICTURE["groups"]))
+    assert [a.lead for a in got.reported()] == ["djp3-farm", "mira-farm", "mira-farm"]
 
 
 def test_an_answer_that_is_not_json_is_trouble(serve):

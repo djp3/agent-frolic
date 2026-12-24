@@ -139,9 +139,10 @@ that the tunnel still leads back to it; while it does not, every repository is r
 minutes.
 
 **4. Agents.** There is nothing to set here. It says whether an
-[agent-grange](https://github.com/djp3/agent-grange) answers on this computer, how many of your team's
-computers it hears from, how many agents it reports, and how many of those are on the pull requests
-on your board. Without a grange the board is of people and teams alone: see
+[agent-grange](https://github.com/djp3/agent-grange) answers on this computer, how many lead agents
+speak for your team's agents and which of them state yours, how many agents it reports, and how
+many of those are on the pull requests on your board. Without a grange the board is of people and
+teams alone: see
 [below](#made-to-work-with-agent-farm-and-agent-grange).
 
 | key | on the setup screen |
@@ -198,8 +199,9 @@ designed to show a whole team's agents on the team's pull requests:
 - **[agent-farm](https://github.com/djp3/agent-farm)** watches the agents on your computer: which
   are at work, which are idle, and which are waiting for you.
 - **[agent-grange](https://github.com/djp3/agent-grange)** carries that between the team's
-  computers. Each person runs one. Their agent-farm reports to it, and the granges of a team pass what they
-  know on to each other over a private network.
+  computers. Each person runs one. What is seen of a computer's agents is put to it as a signed
+  list (the program that signs is called a lead agent), and the granges of a team pass those lists
+  on to each other over a private network.
 - **agent-frolic** puts it on the pull requests: whose agents are on which one, beside who
   each pull request waits on.
 
@@ -220,9 +222,10 @@ An agent is tied to its pull request by the name of its session: `<owner>-<repo>
 so `acme-web-pr-98` for pull request 98 of `acme/web`. You need not work it out: `c` copies the
 name for the selected pull request, and `C` copies it as Claude Code's `/rename` command.
 
-There is nothing to set up in agent-frolic. It asks the agent-grange on this computer, and when
-one answers, the agents appear. [The guide](docs/guide.md#agents) has the rest: the other marks,
-agents that have no pull request yet, their numbers, and what to do when one is not shown.
+There is nothing to set up in agent-frolic. It asks the agent-grange on this computer (release
+1.2.0 or later), and when one answers, the agents appear. [The guide](docs/guide.md#agents) has the
+rest: the other marks, agents that have no pull request yet, their numbers, and what to do when one
+is not shown.
 
 ## Files and logs
 

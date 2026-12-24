@@ -15,7 +15,7 @@ from textual.widgets import Input
 
 import main
 from githubapi import GitHubError, Hook, Identity, RepoInfo
-from grange import Farm, GrangeError, Reading, Reported
+from grange import GrangeError, Lead, Reading, Reported
 from pulls import PullRead, RepoPulls, parse_pull, stack
 
 TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
@@ -235,15 +235,18 @@ class FakeGrange:
         self.closed.set()
 
 
-def team(*agents, cursor=1, quiet=()):
-    """A grange's answer: this Mac's grange (djp3's) with `agents`, each (owner, name,
-    state), and one more grange for each other owner among them. `quiet` names the owners
-    whose farm has gone silent."""
+SOON = 1798034700000              # when a stand-in's statement stops standing: 14:05 UTC on 2026-12-23
+
+
+def team(*agents, cursor=1, groups=("default",)):
+    """A grange's answer, from this Mac's grange (djp3's): a lead agent for djp3 and one
+    for each other owner among `agents`, each (owner, name, state), named "<owner>-farm"
+    and stating that owner's agents. Every one of them speaks in each of `groups`."""
     owners = ["djp3"] + sorted({owner for owner, _, _ in agents} - {"djp3"})
-    return Reading(cursor, "djp3", tuple(
-        Farm(owner, owner in quiet,
-             tuple(Reported(o, name, state, owner in quiet) for o, name, state in agents if o == owner))
-        for owner in owners))
+    return Reading(cursor, "djp3", tuple(groups), tuple(
+        Lead(group, f"{owner}-farm", SOON,
+             tuple(Reported(o, name, state, f"{owner}-farm") for o, name, state in agents if o == owner))
+        for group in groups for owner in owners))
 
 
 async def until(pilot, done, seconds=5.0):

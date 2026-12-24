@@ -205,7 +205,7 @@ it waits on, in fainter ink.
 | ⣾ (turning, white) | is idle, and waits on a command it started that is still running: a test run, a watch on the checks |
 | ▷ | is at its prompt: it has asked its human something, or it is idle and the pull request's next move is its human's |
 | · | is idle, and the pull request waits on someone else |
-| ? | cannot be said: the agent-farm on its computer has gone quiet, or says something this version does not know |
+| ? | cannot be said: its lead agent says something of it that this version does not know |
 
 An agent whose wheel turns is the one thing on the board that moves, so it is found at a
 glance: the wheel goes round once a second, and a light runs through the agent's name and its
@@ -291,14 +291,24 @@ repositories.
 
 Nothing needs setting up in agent-frolic. It asks the agent-grange on this computer (at
 `127.0.0.1`, and nowhere else), and when one answers, the agents appear. The grange holds each
-question until something changes, so an agent that starts or stops shows within moments. Part 4
-of the setup says what the grange reports:
+question until something changes, so an agent that starts or stops shows within moments.
+
+What the grange holds is a list of agents from each lead agent: the program that speaks for the
+agents on one computer and signs what it says of them. A lead agent that stops (its computer
+is closed, say) is not marked: its agents stay as it last said until its list runs out, which
+is a time the lead agent sets, and then they leave the board. One that speaks in several of the
+grange's groups has each of its agents on the board once.
+
+Part 4 of the setup says what the grange reports: how many lead agents, in how many groups, and
+which lead agents state agents of yours. The grange does not check whose an agent is said to
+be, so if the board shows an agent of yours that you do not know, it came from one of those.
 
 - **No grange on this computer**: the board shows people and teams, from GitHub's records alone.
 - **A grange that stops answering**: what it last reported stays for a minute, and is then
   taken off the board.
-- **A grange that is out of date** answers nothing until it is updated. The setup shows the
-  command to run in the grange's folder (`make update`).
+- **A grange that is out of date** shows no agents until it is updated: one that says so itself,
+  and one from before release 1.2.0, whose answers this version does not read. The setup shows
+  the command to run in the grange's folder (`make update`).
 
 In either of the last two cases the board says so at the end of the ticker's line, for as long
 as it lasts: without their agents, pull requests that agents are at work on look as if nobody
