@@ -204,8 +204,7 @@ class Report(Protocol):
     """An agent as the grange reports it (grange.Reported)."""
     owner: str                    # the GitHub login of the human who runs it
     name: str                     # the session's name: where it says which pull request it is on
-    state: str                    # the farm's word for what it is doing
-    stale: bool                   # its farm has gone quiet: that word is its last, some time ago
+    state: str                    # its lead agent's word for what it is doing
 
 
 # An agent's name says which pull request it is on: "<owner>-<repo>-pr-<number>", the
@@ -576,23 +575,23 @@ def placed(picture: "Picture", reported: Iterable[Report], numbers: Numbers | No
             number, role = pull.number, "author" if one.owner.lower() == pull.author.lower() else "review"
             state = doing(picture, one, pull, role)
         ident, serial = known[at]
-        # A farm gone quiet said "shell" some time ago: whether the command still runs is not known.
         out.setdefault(key, []).append((serial, Agent(one.owner, f"{serial:02d}", repo, number, role, state,
-                                                      note, ident, one.state in COMMAND and not one.stale, named)))
+                                                      note, ident, one.state in COMMAND, named)))
     return {key: [agent for _, agent in sorted(crew, key=lambda seat: (
         seat[1].role != "author", seat[1].operator.lower(), seat[0]))] for key, crew in out.items()}
 
 
 def doing(picture: "Picture", one: Report, pull: PullRequest, role: str) -> str:
-    """An agent's state, from the farm's word for it and from where its pull request
-    stands. A farm gone quiet said its word some time ago: what the agent does now is
-    unknown. An idle agent is at its prompt when the move is its human's to make, and
+    """An agent's state, from its lead agent's word for it and from where its pull request
+    stands. An idle agent is at its prompt when the move is its human's to make, and
     waiting otherwise. Whether a move is the viewer's the picture knows (`acts_as`: by
     name, through a team they are on, or as maintainer). Of anyone else it knows less:
     theirs by name, or, for one that reviews, a team's that was asked, since which teams
-    they are on is not known."""
-    if one.stale:
-        return "unknown"
+    they are on is not known.
+
+    The word is taken as it stands for as long as the grange gives it. A lead agent that
+    has stopped is not known from one that has nothing new to say: what it stated stands
+    until the time it signed into it, and then the grange drops its agents."""
     if one.state in AT_WORK:
         return "working"
     if one.state in ASKING:
@@ -611,11 +610,9 @@ def doing(picture: "Picture", one: Report, pull: PullRequest, role: str) -> str:
 
 
 def doing_alone(one: Report) -> str:
-    """The state of an agent that is on no pull request, from the farm's word for it. It
-    has nobody but its human to wait on: idle, it is at its prompt, as one that asked them
-    something is."""
-    if one.stale:
-        return "unknown"
+    """The state of an agent that is on no pull request, from its lead agent's word for it.
+    It has nobody but its human to wait on: idle, it is at its prompt, as one that asked
+    them something is."""
     if one.state in AT_WORK:
         return "working"
     return "at its prompt" if one.state in ASKING | IDLE else "unknown"

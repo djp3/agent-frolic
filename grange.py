@@ -3,15 +3,29 @@
 """
 The agents the team has at work, read from the agent-grange on this computer.
 
-agent-farm watches the agents on one Mac and reports them to that Mac's agent-grange; the
-granges of a team pass what they know to each other. So the grange here can answer for the
-whole team, and it answers this machine alone: the question below goes to 127.0.0.1 and
-nowhere else, whatever the settings say.
+A lead agent speaks for a set of agents: a program such as agent-farm, which watches the
+agents on one computer. It signs the list of them, with what each is doing, and puts that
+statement to a grange; the granges of a team pass what they hold to each other. So the
+grange here can answer for the whole team, and it answers this machine alone: the question
+below goes to 127.0.0.1 and nowhere else, whatever the settings say.
 
   • ONE QUESTION. GET /v1/agents?after=<cursor>&wait=<seconds>. The answer is always the
-    whole picture: every grange now live, this computer's first, each with the agents its farm
-    last reported (owner, name, state). There are no deltas: a new answer replaces the last.
-    Only what the app shows is read from it: the ages and the restart count are left be.
+    whole picture: every group the grange carries, and in each every lead agent it holds a
+    statement of, with its agents (github_account, agent_name, state). There are no
+    deltas: a new answer replaces the last. Only what the app shows is read from it: the
+    numbers of each lead agent's key and statement are left be, and of its key only what
+    tells it from another's.
+  • THE FORM OF AGENT-GRANGE 1.2.0, AND NO OTHER. Before that release the answer listed
+    granges, each with what its agent-farm had reported. Such an answer is not read: it
+    says the grange is out of date, as a grange says of itself when it is (`older`).
+  • A LEAD AGENT IN SEVERAL GROUPS IS READ ONCE, WHEN IT IS KNOWN TO BE ONE. It is listed
+    in each group it speaks in, with the same agents: read in each, every one of its
+    sessions would be drawn more than once. An id does not say it is one: each group's
+    super user gives out that group's ids, and may give one that another group has. Its
+    key does: nobody else can sign with it. See `Reading.speaking`.
+  • NOTHING HERE SAYS A LEAD AGENT HAS GONE QUIET. What it stated stands until the time it
+    signed into it, and then the grange drops it: its agents leave the picture with the
+    next answer, and until then they are as it last said.
   • HELD UNTIL SOMETHING CHANGES. Each answer has a cursor. Asked again with that cursor
     as `after`, the grange holds the question until the picture changes, WAIT seconds at
     the most, and then answers either way. So one question after another, each with the
@@ -23,11 +37,15 @@ nowhere else, whatever the settings say.
     becomes a space (each of these is drawn on one line of the board, and would break
     it), and an entry that is not shaped as an agent is left out rather than trusted:
     its owner must be shaped as a GitHub login, since that is what it is used as. A state this app has not
-    seen is kept as it came: what to draw for it is the picture's to say.
+    seen is kept as it came: what to draw for it is the picture's to say. The grange
+    checks no account either: a lead agent may write any, and all that stands behind one
+    is that lead agent's signature. So each agent keeps the id of the lead agent that
+    states it, for the board to show beside it.
   • WHAT CAN BE WRONG is said in one plain sentence, GrangeError.said, with what kind of
     wrong it is: "down" (nothing is listening: no grange is running, which is how things
     are on a Mac without one), "stale" (the grange is out of date and refuses every
-    question until it is updated; its answer says so, and how), "trouble" (anything else,
+    question until it is updated; its answer says so, and how. One that answers in the
+    form from before release 1.2.0 is out of date as well), "trouble" (anything else,
     a 503 that does not say the grange is out of date among it), and
     "closed" (this app gave the question up itself, on its way out).
   • ASKED FROM A THREAD OF ITS OWN. Watch asks, hands on each answer and each failure, and
@@ -39,6 +57,7 @@ answers anyone on this computer.
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import logging
@@ -82,32 +101,70 @@ def now() -> float:
 
 @dataclass(frozen=True)
 class Reported:
-    """One agent, as its farm reported it."""
-    owner: str                    # the GitHub login of the human who runs it
-    name: str                     # the session's name, as that human gave it
-    state: str                    # the farm's own word for what it is doing
-    stale: bool = False           # its farm has gone quiet: this is the last it said, some time ago
+    """One agent, as its lead agent states it."""
+    owner: str                    # the GitHub login of the human who runs it (`github_account`)
+    name: str                     # the session's name, as that human gave it (`agent_name`)
+    state: str                    # the lead agent's own word for what it is doing
+    lead: str = ""                # the id of the lead agent that says so
 
 
 @dataclass(frozen=True)
-class Farm:
-    """One grange and what its farm last reported. The answer says more of each (how long
-    since it was heard from, how long since its farm reported): nothing here shows those,
-    so they are not read. What is read from outside is what can be wrong."""
-    grange: str
-    farm_stale: bool              # that farm has been silent too long: its agents are its last word
-    agents: tuple[Reported, ...]
+class Lead:
+    """One lead agent in one group, and the agents it states there. The answer says more of
+    each (the numbers of its key and its statement, and who signed its key): nothing here
+    shows those, so they are not read. What is read from outside is what can be wrong."""
+    group: str
+    lead: str                     # its id: its group's super user gave it, and another group's may
+                                  # have given the same one to someone else
+    expires_at: int               # when what it states stops standing, in milliseconds since 1970 as
+                                  # it signed it; 0 for what is not such a time. Read only to choose
+    agents: tuple[Reported, ...]  # between two statements of one lead agent (`Reading.speaking`)
+    key: str = ""                 # what its public key is known by (`_key`): "" when the answer has none
 
 
 @dataclass(frozen=True)
 class Reading:
     cursor: int
     grange: str                   # this computer's grange
-    granges: tuple[Farm, ...]
+    groups: tuple[str, ...] = ()  # the groups it carries, by name: one with nobody in it too
+    leads: tuple[Lead, ...] = ()  # every lead agent it holds a statement of, group by group
+
+    def speaking(self) -> list[Lead]:
+        """Each lead agent once, in the order first listed. One that speaks in several groups
+        is listed in each. Of its statements the one that stands longest is read: the one it
+        signed last, for a lead agent that gives each the same time to stand. So a change
+        shows as soon as it has reached this grange in any one of those groups.
+
+        Two entries are one lead agent when they have one id and one public key. The id
+        alone does not say so. A group's ids are its super user's to give, and that person
+        is trusted for that group and no further: were the id enough, they could sign a key
+        of their own under an id of another group's, state what they liked with it, and
+        have that shown in place of what the other lead agent states. As it is they can
+        add to the board, as any lead agent can, and take nothing off it. With the key it
+        is the lead agent's own doing: a statement is signed with the key its entry names
+        (the grange has checked that), and only its holder can sign.
+
+        So a program that has a different id or a different key in each group is listed
+        as two, and each of its sessions is drawn twice: nothing in the answer says they
+        are one. An entry with no key to know it by is nobody but itself."""
+        chosen: dict[object, Lead] = {}
+        for at, lead in enumerate(self.leads):
+            who = (lead.lead, lead.key) if lead.key else at
+            held = chosen.get(who)
+            if held is None or lead.expires_at > held.expires_at:
+                chosen[who] = lead                # in the place of the first: a dict keeps a key's place
+        return list(chosen.values())
+
+    def where(self, lead: Lead) -> tuple[str, ...]:
+        """The groups a lead agent speaks in, as `speaking` knows it for one: every group
+        that lists its id with its key."""
+        if not lead.key:
+            return (lead.group,)
+        return tuple(one.group for one in self.leads if (one.lead, one.key) == (lead.lead, lead.key))
 
     def reported(self) -> list[Reported]:
-        """Every agent of every grange, this computer's first, in the order they were reported."""
-        return [agent for farm in self.granges for agent in farm.agents]
+        """Every agent of every lead agent, each lead agent's once, in the order they were stated."""
+        return [agent for lead in self.speaking() for agent in lead.agents]
 
 
 class GrangeError(Exception):
@@ -139,29 +196,56 @@ def _seconds(value: object) -> float | None:
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
+MOMENT_MOST = 2 ** 53 - 1         # the grange's own most for a number in a statement
+
+
+def _moment(value: object) -> int:
+    """A time as a statement gives it, in milliseconds since 1970; 0 for what is not one."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MOMENT_MOST else 0
+
+
+def _key(entry: object) -> str:
+    """What a lead agent's public key is known by, from its key entry: a digest of the key
+    as the entry writes it, which is as its super user signed it. "" for an entry that has
+    none. The key is some thousands of characters, and nothing here needs more of it than
+    whether two are the same."""
+    signed = entry.get("signed") if isinstance(entry, dict) else None
+    public = signed.get("public_key") if isinstance(signed, dict) else None
+    return hashlib.sha256(public.encode()).hexdigest() if isinstance(public, str) and public else ""
+
+
 def parse(data: object) -> Reading:
-    """The grange's answer as a Reading. An answer that is not one is "trouble"; inside one,
-    a grange or an agent that is not shaped as it should be is left out."""
+    """The grange's answer as a Reading. An answer that is not one is "trouble", and one in
+    the form from before release 1.2.0 says the grange is out of date (`older`). Inside
+    one, a group, a lead agent or an agent that is not shaped as it should be is left out."""
     data = clean(data)
     cursor = data.get("cursor") if isinstance(data, dict) else None
-    if isinstance(cursor, bool) or not isinstance(cursor, int):
+    listed = data.get("groups") if isinstance(data, dict) else None
+    if isinstance(cursor, bool) or not isinstance(cursor, int) or not isinstance(listed, list):
+        if isinstance(data, dict) and isinstance(data.get("granges"), list):
+            raise older()
         raise GrangeError("trouble", f"The agent-grange on {desktop.here()} answered with something that is "
                                      "not its picture.")
-    farms = []
-    for entry in data.get("granges") if isinstance(data.get("granges"), list) else []:
-        its_id = _text(entry.get("grange")) if isinstance(entry, dict) else None
-        if its_id is None:
+    groups, leads = [], []
+    for entry in listed:
+        group = _text(entry.get("name")) if isinstance(entry, dict) else None
+        if not group:
             continue
-        stale = entry.get("farm_stale") is True
-        agents = []
-        for one in entry.get("agents") if isinstance(entry.get("agents"), list) else []:
-            if not isinstance(one, dict):
+        groups.append(group)
+        for said in entry.get("lead_agents") if isinstance(entry.get("lead_agents"), list) else []:
+            lead = _text(said.get("lead_agent")) if isinstance(said, dict) else None
+            if not lead:
                 continue
-            owner, name, state = _text(one.get("owner")), _text(one.get("name")), _text(one.get("state"))
-            if owner and LOGIN.fullmatch(owner) and name is not None and state is not None:
-                agents.append(Reported(owner, name, state, stale))
-        farms.append(Farm(its_id, stale, tuple(agents)))
-    return Reading(cursor, _text(data.get("grange")) or "", tuple(farms))
+            agents = []
+            for one in said.get("agents") if isinstance(said.get("agents"), list) else []:
+                if not isinstance(one, dict):
+                    continue
+                owner, name = _text(one.get("github_account")), _text(one.get("agent_name"))
+                state = _text(one.get("state"))
+                if owner and LOGIN.fullmatch(owner) and name is not None and state is not None:
+                    agents.append(Reported(owner, name, state, lead))
+            leads.append(Lead(group, lead, _moment(said.get("expires_at")), tuple(agents), _key(said.get("key"))))
+    return Reading(cursor, _text(data.get("grange")) or "", tuple(groups), tuple(leads))
 
 
 class Grange:
@@ -277,6 +361,17 @@ def out_of_date(data: object, retry: float = RETRY_DOWN) -> GrangeError:
     if fix:
         said += f" To update it, in its folder: {fix}"
     return GrangeError("stale", said, retry, why, fix)
+
+
+def older() -> GrangeError:
+    """The error for a grange that answers in the form from before release 1.2.0: a list of
+    granges, each with what its agent-farm reported. That form is not read here, so there
+    are no agents to show until the grange is updated: it is out of date, and is said and
+    shown as one that says so of itself."""
+    why, fix = "it answers as releases before 1.2.0 did", "make update"
+    return GrangeError("stale", f"The agent-grange on {desktop.here()} is out of date: {why}, and this "
+                                f"agent-frolic reads 1.2.0 and later. To update it, in its folder: {fix}",
+                       RETRY_DOWN, why, fix)
 
 
 class Watch(threading.Thread):

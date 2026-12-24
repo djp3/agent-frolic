@@ -14,7 +14,7 @@ import grange
 import keychain
 import main
 from canvas import Lit, plain
-from grange import GrangeError, Reported, out_of_date
+from grange import GrangeError, Lead, Reading, Reported, out_of_date
 import picture as pictures
 from picture import (LOOKS, ON_COMMAND, SPIN, Agent, Focus, Person, Picture, agent_cell, agent_name, agent_state,
                      asking, astray, cells, doing, early, focuses, inks, line_agents, located, located_in, look,
@@ -22,7 +22,7 @@ from picture import (LOOKS, ON_COMMAND, SPIN, Agent, Focus, Person, Picture, age
 from pulls import RepoPulls, parse_pull, stack
 from repos import RepoStore
 from settings import Settings
-from standins import (TOKEN, FakeClipboard, FakeGrange, FakePulls, age, drive, screen, settle, team, to_setup,
+from standins import (SOON, TOKEN, FakeClipboard, FakeGrange, FakePulls, age, drive, screen, settle, team, to_setup,
                       until)
 from test_pulls import node, review
 from theme import GOOD, INK, INK2, LIGHT_AT_WORK, LIGHT_ON_COMMAND, MUTED, WAITING
@@ -287,7 +287,7 @@ def test_an_agent_is_not_put_in_one_of_two_repositories_written_alike_and_is_sai
 
 def test_an_agent_with_none_yet_is_kept_under_its_repository_and_the_number_nought():
     pic = picture(Reported("djp3", "o-app reflow fix", "idle"), Reported("djp3", "o-app", "busy"),
-                  Reported("bob", "o-web deploy", "waiting"), Reported("bob", "o-web", "idle", True),
+                  Reported("bob", "o-web deploy", "waiting"), Reported("bob", "o-web", "pondering"),
                   Reported("djp3", "o-app-pr-98", "busy"))
     assert [(a.operator, a.serial, a.number, a.role, a.state, a.note, a.early) for a in pic.early("O/App")] == [
         ("djp3", "01", 0, "author", "working", "", True),
@@ -298,11 +298,11 @@ def test_an_agent_with_none_yet_is_kept_under_its_repository_and_the_number_noug
     assert pic.on(pic.find(("o/app", 98))) == pic.agents[("o/app", 98)]                   # and no pull request's agents
 
 
-@pytest.mark.parametrize("word, stale, state", [
-    ("busy", False, "working"), ("waiting", False, "at its prompt"), ("idle", False, "at its prompt"),
-    ("shell", False, "at its prompt"), ("dozing", False, "unknown"), ("busy", True, "unknown"), ("idle", True, "unknown")])
-def test_an_idle_agent_with_none_yet_is_at_its_prompt_since_it_waits_on_nobody_else(word, stale, state):
-    assert [a.state for a in picture(Reported("bob", "o-app", word, stale)).early("o/app")] == [state]
+@pytest.mark.parametrize("word, state", [
+    ("busy", "working"), ("waiting", "at its prompt"), ("idle", "at its prompt"),
+    ("shell", "at its prompt"), ("dozing", "unknown")])
+def test_an_idle_agent_with_none_yet_is_at_its_prompt_since_it_waits_on_nobody_else(word, state):
+    assert [a.state for a in picture(Reported("bob", "o-app", word)).early("o/app")] == [state]
 
 
 def test_an_agent_with_none_yet_is_numbered_as_the_others_are():
@@ -759,8 +759,8 @@ def test_two_sessions_with_one_name_do_not_move_on_screen_when_they_trade_what_t
 
 # ---- what it is doing --------------------------------------------------------------------
 
-def state(owner, name, word, stale=False):
-    pic = picture(Reported(owner, name, word, stale))
+def state(owner, name, word):
+    pic = picture(Reported(owner, name, word))
     return [a.state for agents in pic.agents.values() for a in agents]
 
 
@@ -813,9 +813,11 @@ def test_a_word_this_app_does_not_know_is_unknown_and_never_work(word):
     assert state("djp3", "o-app-pr-98", word) == ["unknown"]
 
 
-@pytest.mark.parametrize("word", ["busy", "waiting", "idle"])
-def test_what_a_farm_gone_quiet_last_said_is_not_what_its_agents_do_now(word):
-    assert state("mira", "o-app-pr-7", word, stale=True) == ["unknown"]
+def test_an_agent_is_doing_what_its_lead_agent_last_said_whichever_lead_agent_that_is():
+    """Nothing says a lead agent has gone quiet: what it stated stands until the grange drops it."""
+    for lead in ("", "mira-farm", "djp3-farm"):
+        pic = picture(Reported("mira", "o-app-pr-7", "busy", lead))
+        assert [a.state for a in pic.agents[("o/app", 7)]] == ["working"]
 
 
 def test_doing_is_asked_of_the_farms_word_and_the_standing_alone():
@@ -833,18 +835,17 @@ def test_a_pull_request_an_agent_is_at_work_on_is_moving_and_off_the_list_of_wha
     assert progress(busy, seven)[0] == "in progress"
 
 
-@pytest.mark.parametrize("word, stale, idle", [("idle", False, 1), ("waiting", False, 1), ("pondering", False, 0),
-                                               ("busy", True, 0)])
-def test_an_agent_that_is_not_known_to_be_working_takes_nothing_off_the_list(word, stale, idle):
+@pytest.mark.parametrize("word, idle", [("idle", 1), ("waiting", 1), ("pondering", 0), ("", 0)])
+def test_an_agent_that_is_not_known_to_be_working_takes_nothing_off_the_list(word, idle):
     """And only one known to be idle is counted as waiting for it: of the rest nothing is known."""
-    pic = picture(Reported("mira", "o-app-pr-7", word, stale))
+    pic = picture(Reported("mira", "o-app-pr-7", word))
     effort = {(e.pull.repo, e.pull.number): e for e in needs_effort(pic, NOW)}
     assert pic.mine(pic.find(("o/app", 7))) and effort[("o/app", 7)].waiting == idle
 
 
 def test_each_agent_is_drawn_beneath_its_human_with_what_it_is_doing():
     pic = picture(Reported("djp3", "o-app-pr-98 a", "busy"), Reported("djp3", "o-app-pr-98 b", "idle"),
-                  Reported("bob", "o-app-pr-98 review", "waiting"), Reported("mira", "o-app-pr-7", "busy", True))
+                  Reported("bob", "o-app-pr-98 review", "waiting"), Reported("mira", "o-app-pr-7", "pondering"))
     assert said(pic, "o/app", 98) == ["  you |  |   bob", "  └ ⣾ agent 01 | working |   └ ▷ agent 01",
                                       "  └ · agent 02 | waiting |"]
     assert said(pic, "o/app", 7) == ["  mira |  | ● you", "  └ ? agent 01 | unknown |"]
@@ -878,7 +879,7 @@ def test_no_agent_is_drawn_twice_on_a_row():
 
 
 def test_an_agent_whose_state_is_unknown_has_its_place_on_a_card_and_in_the_order():
-    unknown = picture(Reported("mira", "o-app-pr-7", "busy", True)).agents[("o/app", 7)][0]
+    unknown = picture(Reported("mira", "o-app-pr-7", "pondering")).agents[("o/app", 7)][0]
     assert plain(board.agent_line(unknown, yours=False)) == "? #7"
     assert look(unknown).order > LOOKS["waiting"].order
 
@@ -900,7 +901,7 @@ def test_an_idle_agent_that_waits_on_a_command_it_started_is_drawn_so():
     """The farm's "shell": a wheel in white, "command" for its word, and its place on a
     card after the ones at work."""
     pic = picture(Reported("djp3", "o-app-pr-98 a", "shell"), Reported("djp3", "o-app-pr-98 b", "idle"),
-                  Reported("djp3", "o-app-pr-99", "shell"), Reported("mira", "o-app-pr-7", "shell", True))
+                  Reported("djp3", "o-app-pr-99", "shell"), Reported("mira", "o-app-pr-7", "shell", "mira-farm"))
     assert said(pic, "o/app", 98) == ["  you |  |   bob", f"  └ {SPIN[0]} agent 01 | command |",
                                       "  └ · agent 02 | waiting |"]
     assert said(pic, "o/app", 99) == ["● you |  |", f"  └ {SPIN[0]} agent 03 | command |"]   # the move is theirs still
@@ -908,9 +909,8 @@ def test_an_idle_agent_that_waits_on_a_command_it_started_is_drawn_so():
     assert on.command and not idle.command and look(on) is ON_COMMAND and said_of(on) == "waiting on a command"
     assert LOOKS["working"].order < ON_COMMAND.order < LOOKS["waiting"].order
     assert plain(board.agent_line(on, yours=True)) == f"{SPIN[0]} #98"
-    # A farm gone quiet said "shell" some time ago: whether the command still runs is not known.
-    stale, = pic.agents[("o/app", 7)]
-    assert not stale.command and stale.state == "unknown" and said(pic, "o/app", 7)[1] == "  └ ? agent 01 | unknown |"
+    theirs, = pic.agents[("o/app", 7)]                           # a teammate's, as its lead agent states it
+    assert theirs.command and said(pic, "o/app", 7)[1].startswith(f"  └ {SPIN[0]} agent 01")
 
 
 @pytest.mark.parametrize("word", ["idle", "shell"])
@@ -1540,12 +1540,12 @@ async def test_the_setup_says_what_the_grange_reports(isolated):
     app = main.Frolic()
     async with app.run_test(size=(170, 46)) as pilot:
         await settle(app, pilot)
-        FakeGrange.answers.put(team(*THE_TEAM, quiet=("mira",)))
+        FakeGrange.answers.put(team(*THE_TEAM))
         await until(pilot, lambda: app.reported)
         await to_setup(app, pilot)
         drawn = screen(app)
         assert "4  Agents" in drawn and "✓ answers on 127.0.0.1:7788 as djp3" in drawn
-        assert "3 granges · 1 with no word from its agent-farm" in drawn
+        assert "team      3 lead agents in 1 group" in drawn
         assert "4 reported · 2 on the pull requests shown here" in drawn
         assert "not shown kenji › o-billing-pr-7   names no repository on your list" in drawn
         assert "scratch" not in drawn                            # it says no pull request: nothing is amiss with it
@@ -1559,7 +1559,107 @@ async def test_the_setup_says_what_the_grange_reports(isolated):
         app.show_repo("o/app", False)                            # a repository hidden: counted afresh
         await pilot.pause(0.1)
         assert "4 reported · 0 on the pull requests shown here" in screen(app)
-        assert [said for _, said, _ in app.lines].count("agent-grange answers: 3 granges, 4 agents") == 1
+        assert [said for _, said, _ in app.lines].count("agent-grange answers: 3 lead agents, 4 agents") == 1
+
+
+@drive
+async def test_a_lead_agent_that_speaks_in_two_groups_has_each_of_its_agents_on_the_board_once(isolated):
+    """The grange lists it in each group, with the same agents: drawn from each, one session
+    would be two agents, numbered 01 and 02."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await settle(app, pilot)
+        FakeGrange.answers.put(team(*THE_TEAM, groups=("default", "staging")))
+        await until(pilot, lambda: app.reported)
+        assert len(app.grange_reading.leads) == 6 and len(app.reported) == 4
+        assert [a.serial for a in app.board.pic.agents[("o/app", 98)]] == ["01"]
+        await to_setup(app, pilot)
+        drawn = screen(app)
+        assert "team      3 lead agents in 2 groups · yours stated by djp3-farm in default and staging" in drawn
+        assert "4 reported · 2 on the pull requests shown here" in drawn
+        assert [said for _, said, _ in app.lines].count("agent-grange answers: 3 lead agents, 4 agents") == 1
+
+
+@drive
+async def test_a_lead_agent_of_another_group_with_the_same_id_takes_nothing_off_the_board(isolated):
+    """A group's ids are its super user's to give. One that another group gave to someone
+    else, with another key, is another lead agent: its agents are added, as any lead agent's
+    are, and the setup tells the two apart by where each speaks."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await settle(app, pilot)
+        true = Lead("default", "djp3-farm", SOON, (Reported("djp3", "o-app-pr-98 fix tests", "busy", "djp3-farm"),),
+                    "the key of djp3-farm")
+        false = Lead("staging", "djp3-farm", SOON + 72 * 3600 * 1000,
+                     (Reported("djp3", "o-app-pr-99 not mine", "idle", "djp3-farm"),), "another key")
+        FakeGrange.answers.put(Reading(1, "djp3", ("default", "staging"), (true, false)))
+        await until(pilot, lambda: app.reported)
+        assert [a.name for a in app.reported] == ["o-app-pr-98 fix tests", "o-app-pr-99 not mine"]
+        agents = app.board.pic.agents
+        assert [a.state for a in agents[("o/app", 98)]] == ["working"] and len(agents[("o/app", 99)]) == 1
+        await to_setup(app, pilot)
+        assert ("team      2 lead agents in 2 groups · yours stated by djp3-farm in default, djp3-farm in staging"
+                in screen(app))
+
+
+@drive
+async def test_the_setup_counts_one_lead_agent_and_one_group_as_one(isolated):
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await settle(app, pilot)
+        FakeGrange.answers.put(team(("djp3", "o-app-pr-98 fix tests", "busy")))
+        await until(pilot, lambda: app.reported)
+        await to_setup(app, pilot)
+        assert "team      1 lead agent in 1 group" in screen(app)
+        assert "agent-grange answers: 1 lead agent, 1 agent" in [said for _, said, _ in app.lines]
+
+
+@drive
+async def test_the_setup_names_the_lead_agents_that_state_the_viewers_agents(isolated):
+    """The grange checks no account: any lead agent may state an agent as the viewer's. The
+    viewer knows their own lead agents, so the ones that state theirs are named."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await settle(app, pilot)
+        FakeGrange.answers.put(team(*THE_TEAM))
+        await until(pilot, lambda: app.reported)
+        await to_setup(app, pilot)
+        assert "team      3 lead agents in 1 group · yours stated by djp3-farm" in screen(app)
+        said = Reading(2, "djp3", ("default",), (
+            Lead("default", "djp3-farm", SOON, (Reported("DJP3", "o-app-pr-98", "busy", "djp3-farm"),
+                                                Reported("djp3", "scratch", "idle", "djp3-farm"))),
+            Lead("default", "mira-farm", SOON, (Reported("mira", "o-app-pr-7", "busy", "mira-farm"),
+                                                Reported("djp3", "o-app-pr-99 not mine", "busy", "mira-farm")))))
+        FakeGrange.answers.put(said)
+        await until(pilot, lambda: len(app.reported) == 4 and app.grange_reading.cursor == 2)
+        await pilot.pause(0.2)
+        assert "team      2 lead agents in 1 group · yours stated by djp3-farm, mira-farm" in screen(app)
+        FakeGrange.answers.put(team(("mira", "o-app-pr-7", "busy"), cursor=3))      # none of the viewer's
+        await until(pilot, lambda: len(app.reported) == 1)
+        await pilot.pause(0.2)
+        assert "team      2 lead agents in 1 group" in screen(app) and "yours stated by" not in screen(app)
+
+
+@drive
+async def test_the_lead_agents_that_state_the_viewers_agents_take_one_row_however_many(isolated):
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        names = [f"lead-agent-{i:02d}" for i in range(40)]
+        FakeGrange.answers.put(Reading(1, "djp3", ("default",), tuple(
+            Lead("default", name, SOON, (Reported("djp3", f"o-app-pr-{i}", "busy", name),))
+            for i, name in enumerate(names))))
+        await until(pilot, lambda: len(app.reported) == 40)
+        await pilot.pause(0.2)
+        row, = [row for row in screen(app).splitlines() if "team      " in row]
+        assert "40 lead agents in 1 group · yours stated by lead-agent-00, lead-agent-01" in row
+        assert row.rstrip().endswith("…") and len(row.rstrip()) <= 100
 
 
 @drive
@@ -1655,6 +1755,26 @@ async def test_a_grange_out_of_date_is_said_on_the_board_and_the_setup_says_how_
         await pilot.press("s")
         await pilot.pause(0.3)
         assert "✗" not in ticker(app) and "#98 was approved by bob" in ticker(app)     # gone with its cause
+
+
+@drive
+async def test_a_grange_from_before_1_2_0_is_shown_as_out_of_date_with_how_to_update_it(isolated):
+    """It answers, in a form that is not read: its agents are not shown, and the board and
+    the setup say why, as they do for a grange that says itself it is out of date."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await settle(app, pilot)
+        for _ in range(2):
+            FakeGrange.answers.put(grange.older())
+        await until(pilot, lambda: app.grange_state == "stale")
+        assert app.reported == () and app.agents_amiss() == "agent-grange is out of date: no agents shown · s to fix"
+        assert ticker(app).endswith("✗ " + app.GRANGE_STALE)
+        await to_setup(app, pilot)
+        drawn = screen(app)
+        assert "grange    ✗ out of date: it answers as releases before 1.2.0 did" in drawn
+        assert "to fix    make update   in the grange's folder: no agents are shown until then" in drawn
+        assert [said for _, said, _ in app.lines].count(grange.older().said) == 1
 
 
 @drive
@@ -1815,7 +1935,7 @@ async def test_a_grange_that_answers_again_within_the_minute_loses_nothing(isola
         app.grange_read_at -= 2 * 3600
         app.tick()                                               # however long ago: it is answering
         assert len(app.reported) == 4 and FakeGrange.asked[-2:] == [(7788, None), (7788, 1)]
-        assert [said for _, said, _ in app.lines].count("agent-grange answers: 3 granges, 4 agents") == 2
+        assert [said for _, said, _ in app.lines].count("agent-grange answers: 3 lead agents, 4 agents") == 2
 
 
 @drive
