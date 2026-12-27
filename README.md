@@ -44,9 +44,9 @@ branch and the commit they stand on. One that is ready but waits for the one ben
 Below the list, everything that waits on a person or a team, the longest quiet first, with
 what it holds up. An agent of yours that is on no pull request and is at its prompt comes
 before them. Beside it, a drawer for the selected pull request: owner, who it waits on,
-each reviewer's latest word, comments to resolve, checks, branch, the name that puts an agent
-on it, and its address. `o` opens it on GitHub, `c` copies the name, and `C` copies it as a
-`/rename` command for Claude Code.
+each reviewer's latest word, comments to resolve, checks, the agents on it (or its branch, when
+it has none), the name that puts an agent on it, and its address. `o` opens it on GitHub, `c`
+copies the name, and `C` copies it as a `/rename` command for Claude Code.
 
 ### Changes arrive as they happen
 
@@ -141,9 +141,9 @@ minutes.
 **4. Agents.** There is nothing to set here. It says whether an
 [agent-grange](https://github.com/djp3/agent-grange) answers on this computer, how many lead agents
 speak for your team's agents and which of them state yours, how many agents it reports, and how
-many of those are on the pull requests on your board. Without a grange the board is of people and
-teams alone: see
-[below](#made-to-work-with-agent-farm-and-agent-grange).
+many of those are on the pull requests on your board. It also says when the grange is out of
+date, with the command that updates it. Without a grange the board is of people and teams alone:
+see [below](#made-to-work-with-agent-farm-and-agent-grange).
 
 | key | on the setup screen |
 |-----|---------------------|
@@ -156,6 +156,7 @@ teams alone: see
 | w / W | set up webhooks / turn them off |
 | r | register the webhooks again |
 | p | switch between the log and a plain list of the pull requests |
+| page up / page down, home / end | scroll that list, while it is shown |
 | u | read GitHub now |
 | s or esc | back to the board |
 | q | quit |
@@ -175,6 +176,7 @@ the keys. [The guide](docs/guide.md) says what every mark means.
 | rest the pointer | on a pull request for two seconds: [its history](docs/guide.md#a-rows-history) comes up beside it |
 | o | open it on GitHub in your browser |
 | c | copy the name that puts an agent on it (see [agents](#made-to-work-with-agent-farm-and-agent-grange)) |
+| C | copy that name as Claude Code's `/rename` command |
 | page up / page down, home / end | scroll the list (the wheel does too) |
 | n | jump to the next thing that needs effort |
 | tab / shift+tab | step the focus through the cards and the names beside them; what is not theirs dims |
@@ -196,12 +198,14 @@ agent-frolic is one of three programs for teams where coding agents do much of t
 agent-farm and agent-frolic each work without the others. Together with agent-grange they are
 designed to show a whole team's agents on the team's pull requests:
 
-- **[agent-farm](https://github.com/djp3/agent-farm)** watches the agents on your computer: which
-  are at work, which are idle, and which are waiting for you.
-- **[agent-grange](https://github.com/djp3/agent-grange)** carries that between the team's
-  computers. Each person runs one. What is seen of a computer's agents is put to it as a signed
-  list (the program that signs is called a lead agent), and the granges of a team pass those lists
-  on to each other over a private network.
+- **[agent-farm](https://github.com/djp3/agent-farm)** watches the Claude Code and Codex sessions
+  on your computer: which are at work, which are idle, and which are waiting for you. With its
+  reporting turned on, it signs a list of the ones you choose to share and gives it to the grange
+  on the same computer.
+- **[agent-grange](https://github.com/djp3/agent-grange)** carries those lists between the team's
+  computers, over a private network. One runs on each computer. It takes a list only when the key
+  that signed it was itself signed by your group's super user, the person who gives out the
+  group's keys. (A program that signs such a list is called a lead agent: agent-farm is one.)
 - **agent-frolic** puts it on the pull requests: whose agents are on which one, beside who
   each pull request waits on.
 
@@ -223,9 +227,13 @@ so `acme-web-pr-98` for pull request 98 of `acme/web`. You need not work it out:
 name for the selected pull request, and `C` copies it as Claude Code's `/rename` command.
 
 There is nothing to set up in agent-frolic. It asks the agent-grange on this computer (release
-1.2.0 or later), and when one answers, the agents appear. [The guide](docs/guide.md#agents) has the
-rest: the other marks, agents that have no pull request yet, their numbers, and what to do when one
-is not shown.
+1.2.0 or later), and when one answers, the agents appear. The setting up is in the other two:
+[agent-grange](https://github.com/djp3/agent-grange#where-to-go) has to be running on each
+computer, and [agent-farm](https://github.com/djp3/agent-farm#settings)'s reporting is off until
+you turn it on, and needs a key from your group's super user.
+
+[The guide](docs/guide.md#agents) has the rest: the other marks, agents that have no pull request
+yet, their numbers, and what to do when one is not shown.
 
 ## Files and logs
 
@@ -243,7 +251,8 @@ secrets are in your keyring, under the same name.
 The log records what was read and what changed, and why anything failed. It starts afresh
 past 2 MB and keeps the three before it.
 
-[The guide](docs/guide.md#settings) says what can be changed in the settings file.
+[The guide](docs/guide.md#settings) says what can be changed in the settings file. On the Mac,
+**Board ▸ Reveal Settings File** shows it in the Finder.
 
 ## If something looks wrong
 
@@ -277,8 +286,10 @@ python3.14 -m venv .venv && .venv/bin/pip install --require-hashes -r requiremen
 .venv/bin/python -m pytest        # the tests: no network, no real Keychain
 ```
 
-On Linux, add `-r requirements-linux.lock` to the second command. [DEVELOPMENT.md](DEVELOPMENT.md)
-has the rest: how the two systems are kept apart, building the apps, and releasing.
+On Linux, add `-r requirements-linux.lock` to the `pip install`. Run this way, the app keeps its
+settings, its list of repositories and its log in that folder, not where
+[Files and logs](#files-and-logs) says. [DEVELOPMENT.md](DEVELOPMENT.md) has the rest: how the two
+systems are kept apart, building the apps, and releasing.
 
 ## License
 
