@@ -4,10 +4,12 @@
 
 Aaah!  One pull request has sat for three days, waiting on a review nobody knew was theirs.
 Another is approved and stuck behind the one it is stacked on. Dependabot asked your team for
-five reviews and everyone on it assumed someone else had them. agent-frolic is an app for Mac
-and Linux that puts the open pull requests of the repositories you choose on one board, with
+five reviews and everyone on it assumed someone else had them. 
+
+agent-frolic is an app for Mac
+and Linux that puts the open pull requests of github repositories on one dashboard, with
 whatever you can get moving marked in yellow, so the work keeps moving and nothing waits on you
-without your knowing. (A frolic is an Amish barn raising: everyone turns up, and the barn goes
+without your knowing. (n.b., A frolic is an Amish barn raising: everyone turns up, and the barn goes
 up in a day.)
 
 It is designed to work with [agent-farm](https://github.com/djp3/agent-farm) and
