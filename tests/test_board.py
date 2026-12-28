@@ -697,13 +697,13 @@ async def test_the_setups_foot_is_fitted_to_the_window_with_its_keys_lit(isolate
         foot = screen(app).splitlines()[-1]
         assert "s Board  q Quit" in foot and "t Token" in foot and "…" not in foot
         assert "W Off" not in foot                                                 # the seldom wanted went first
-        await pilot.resize_terminal(170, 46)                                       # widened: all of them
+        await pilot.resize_terminal(180, 46)                                       # widened: all of them
         await settle(app, pilot)
         assert board.hint_text(main.SETUP_HINTS).plain in screen(app).splitlines()[-1]
         drawn = next(strip for strip in app.screen._compositor.render_strips() if "q Quit" in strip.text)
         lit = "".join(seg.text if seg.style and seg.style.bold and seg.style.color
                       and seg.style.color.get_truecolor().hex.lower() == board.KEY.lower() else " " for seg in drawn)
-        assert lit.split() == "t f a ↑↓ [ ] space x b w W r p u s q".split()       # the keys, and only the keys
+        assert lit.split() == "t f a ↑↓ [ ] space x b w W r g p u s q".split()       # the keys, and only the keys
 
 
 @drive
