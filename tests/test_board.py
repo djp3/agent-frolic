@@ -548,13 +548,19 @@ async def test_the_picture_is_built_again_only_when_what_it_is_drawn_from_change
     app = main.Frolic()
     async with app.run_test(size=(150, 46)) as pilot:
         await settle(app, pilot)
-        b = app.board
+        b, now = app.board, time.time()
+
+        def clock(at: float) -> None:
+            """Hold the clock: the picture is built again in each new minute too."""
+            monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: at, monotonic=time.monotonic))
 
         def drawn_again() -> bool:
             before = b.pic
             b.draw()
             return b.pic is not before
 
+        clock(now)
+        b.draw()
         assert not any(drawn_again() for _ in range(5))                     # nothing new: the same picture
         got = app.pulls["djp3/agent-frolic"]
         app.pulls["djp3/agent-frolic"] = replace(got)                       # a new reading, even of the same
@@ -563,8 +569,7 @@ async def test_the_picture_is_built_again_only_when_what_it_is_drawn_from_change
         assert drawn_again()
         app.pull_trouble["acme/web-console"] = "GitHub's rate limit is used up for now."
         assert drawn_again()
-        later = time.time() + 60                                            # how long things have been quiet
-        monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: later, monotonic=time.monotonic))
+        clock(now + 60)                                                     # how long things have been quiet
         assert drawn_again() and not drawn_again()
 
 
