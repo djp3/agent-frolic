@@ -43,11 +43,24 @@ def test_a_secret_is_stored_read_and_forgotten(isolated):
     keychain.forget(keychain.GITHUB_TOKEN)                      # forgetting twice is fine
 
 
-def test_only_the_three_known_secrets_are_accepted():
+def test_only_the_known_secrets_are_accepted():
+    for name in ("something-else", "grange-key/", "grange-key/" + "0" * 31, "grange-key/" + "0" * 33,
+                 "grange-key/" + "G" * 32, "grange-key/" + "0" * 32 + "\n", "x/grange-key/" + "0" * 32):
+        with pytest.raises(keychain.KeychainError):
+            keychain.put(name, "value")
+        with pytest.raises(keychain.KeychainError):
+            keychain.get(name)
+
+
+def test_a_key_files_passphrase_is_kept_to_the_letter(isolated):
+    """A space at its end is part of it: taken off, it would open nothing at the next start."""
+    name = keychain.GRANGE_KEY + "0123456789abcdef" * 2
+    keychain.put(name, "  hay and straw ")
+    assert keychain.get(name) == "  hay and straw " and isolated.items == {("agent-frolic", name): "  hay and straw "}
+    keychain.put(name, " ")
+    assert keychain.get(name) == " "
     with pytest.raises(keychain.KeychainError):
-        keychain.put("something-else", "value")
-    with pytest.raises(keychain.KeychainError):
-        keychain.get("something-else")
+        keychain.put(name, "")
 
 
 def test_an_empty_secret_is_refused():
