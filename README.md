@@ -142,13 +142,13 @@ that the tunnel still leads back to it; while it does not, every repository is r
 minutes.
 
 **4. Agents.** They come from an [agent-grange](https://github.com/djp3/agent-grange). Press `g`
-to name the key file your calls to it are signed with, which a grange of release 1.3.0 or later
-asks for, and its address if it is not on this computer: see [the
-key](#the-key-agent-frolic-signs-with) and [a grange on another
-computer](#a-grange-on-another-computer). This part says whether the grange answers, how many lead
-agents speak for your team's agents and which of them state yours, how many agents it reports, and
-how many of those are on the pull requests on your board. When the grange's fingerprint is to be
-confirmed, or it is out of date, or it turns the app away, it says so and what to do. Without a grange the board is of people and teams alone.
+to name the key file your calls to it are signed with, which every grange asks for, and its address
+if it is not on this computer: see [the key](#the-key-agent-frolic-signs-with) and [a grange on
+another computer](#a-grange-on-another-computer). This part says whether the grange answers, how
+many lead agents speak for your team's agents and which of them state yours, how many agents it
+reports, and how many of those are on the pull requests on your board. When the grange's fingerprint
+is to be confirmed, or it is out of date, or it turns the app away, it says so and what to do.
+Without a grange the board is of people and teams alone.
 
 | key | on the setup screen |
 |-----|---------------------|

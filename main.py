@@ -431,6 +431,7 @@ class Frolic(App):
     GRANGE_UNREACHED = "no agent-grange answers: no agents shown · s to fix"   # one that was named, and never has
     GRANGE_PLAIN = "agent-grange is not encrypted: no agents shown · s to fix"             # it does not speak TLS
     GRANGE_PLAIN_YET = "agent-grange is not encrypted · s to fix"
+    GRANGE_PLAIN_MAYBE = "no agents shown: is agent-grange older than 1.5.0? · s says more"  # or no grange at all
     GRANGE_UNCONFIRMED = "agent-grange is to be confirmed: no agents shown · s to fix"     # its fingerprint is
     GRANGE_CHANGED = "agent-grange shows another fingerprint: no agents shown · s to fix"
     GRANGE_CHANGED_YET = "agent-grange shows another fingerprint · s to fix"
@@ -829,7 +830,9 @@ class Frolic(App):
     def action_fingerprint(self) -> None:
         """Have a person see to the grange's fingerprint: confirm the one it shows when none is
         confirmed, or forget the one that is, which the grange has to be when it shows another.
-        What is answered is about the fingerprint that was on the screen, and no other."""
+        What is answered is about the fingerprint that was on the screen, and no other: the one
+        confirmed is the one that was compared, whatever the grange shows by then, and it is
+        held to that. The one confirmed before is forgotten only while what was said of it stands."""
         if self.in_dialog():
             return
 
@@ -846,7 +849,9 @@ class Frolic(App):
         def answered(yes: bool | None) -> None:
             if not yes:
                 return
-            if seen() != on_screen:               # the confirmed grange is back, say: that one is not forgotten
+            now = seen()
+            if now[:2] != (at, held) or (held and now != on_screen):      # the confirmed grange is back, say:
+                                                  # that one is not forgotten
                 self.say("nothing was changed: the grange no longer shows what was on the screen. Press k to look again",
                          INK)
                 return self.draw()
@@ -1001,6 +1006,15 @@ class Frolic(App):
         two = tied[0] if len(set(tied)) == 1 else "pull requests or repositories"
         return (f"1 agent not shown: its name fits two {two} · s says which" if len(tied) == 1
                 else f"{len(tied)} agents not shown: each name fits two {two} · s says which")
+
+    def agents_doubtful(self) -> str:
+        """What the board says, quietly and for as long as it is so, when what answers on the
+        grange's port does not speak TLS and nobody has named a grange, a key or a fingerprint.
+        It is some other program, or a grange from before release 1.5.0 (one from before 1.3.0
+        needed no key, so nobody named one), and the two cannot be told apart without asking in
+        the clear. So it is no alarm, and yet it is said: whoever had agents on the board would
+        see them gone with nothing to say why. "" when it is not so."""
+        return self.GRANGE_PLAIN_MAYBE if self.grange_state == "plain" and not self.agents_amiss() else ""
 
     def agents_amiss(self) -> str:
         """What the board says, for as long as it is so, when the agents it would show are
@@ -2557,7 +2571,7 @@ class Frolic(App):
             return out.append("   agent-grange brings your team's agents onto the board · press g for one elsewhere",
                               style=MUTED)
         elif wrong.kind == "plain":
-            alarm = self.grange_named or self.grange_ever         # else likely some other server than an old grange
+            alarm = self.grange_named or self.grange_ever         # else it may be no grange (agents_doubtful)
             out.append("✗ " if alarm else "", style=CRIT)
             out.append(cut(f"what answers there does not speak TLS: nothing is sent to it (port {port})", room),
                        style=INK if alarm else INK2)

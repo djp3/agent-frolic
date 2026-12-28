@@ -24,9 +24,9 @@ that has opened its port, or the near end of a tunnel to it.
     own, and the hash of that key, its fingerprint, is what a person compares with the one the
     grange's user has (grange_tls.py). `held` is the one confirmed for the address. The key is
     looked at before anything is sent, at every connection. One that nobody has confirmed is
-    "unconfirmed", and nothing more is asked there until somebody has; another than the
-    confirmed one is "changed", and it is looked at again now and then, since the
-    confirmed one may come back (`not_held`).
+    "unconfirmed", and another than the confirmed one is "changed" (`not_held`). Either is
+    looked at again now and then: the confirmed one may come back, and one to be confirmed
+    has to be the one the grange shows now, not one it had before.
   • SIGNED, EVERY ONE. A grange answers no call that is not signed with a key it can check,
     wherever the call comes from. The app signs with a read-only agent's (signing.py), when the
     settings name one: a grange lets it read and never write. With no key open no call is
@@ -592,8 +592,10 @@ class Watch(threading.Thread):
     quarter of a minute for as long as the app runs. `stop` ends it at once, a held
     question included.
 
-    It ends by itself when a grange shows a key that nobody has confirmed: asked again it
-    would show the same, until a person has seen to it, and then there is another watch.
+    A grange that shows a key nobody has confirmed is looked at again too, though nothing is
+    asked there until a person has seen to it, and then there is another watch. Until then it
+    may be given a new key, or stop, or turn out to have been something else on its port; and
+    what the person is shown to compare has to be what is there.
 
     It is the grange that sets the pace, by holding a question until it has news. Should
     whatever answers on its port not hold them (it need not be a grange at all), the
@@ -640,8 +642,6 @@ class Watch(threading.Thread):
                         if troubled > 1:
                             wait = min(wait * 2 ** min(troubled - 1, 16), RETRY_MOST)
                     self.on_error(e)
-                    if e.kind == "unconfirmed":
-                        return
                     if lost_at is not None and left <= 0 and not told:
                         told = True
                         self.on_lost()

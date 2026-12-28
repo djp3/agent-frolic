@@ -197,13 +197,39 @@ def test_every_connection_is_held_to_the_key_and_not_the_first_alone(serve, monk
     assert len(readings) == 2 and seen == [("changed", True, 1)] * 3
 
 
-def test_the_watch_ends_at_a_key_nobody_has_confirmed(serve):                                      # noqa: F811
-    """Asked again it would show the same: a person has to see to it first."""
-    stand_in, wrong = serve(answering(PICTURE)), []
-    watch = Watch(a_grange(stand_in.port, held=""), lambda reading: None, wrong.append)
+class Soon(Grange):
+    """A grange that is asked again at once, whatever went wrong."""
+
+    def read(self, *args, **kwargs):
+        try:
+            return super().read(*args, **kwargs)
+        except grange.GrangeError as e:
+            e.retry = 0.02
+            raise
+
+
+def test_a_key_nobody_has_confirmed_is_looked_at_again_so_that_the_one_shown_is_the_one_there(serve):  # noqa: F811
+    """The grange is given a new key before anybody has confirmed the first, and then it stops."""
+    first, second, wrong = TlsKey(), TlsKey(), []
+    stand_in = serve(answering(PICTURE), key=first)
+    watch = Watch(Soon(stand_in.port, signer=Signs()), lambda reading: None, lambda e: wrong.append((e.kind, e.shown)))
     watch.start()
+
+    def comes(what):
+        end = time.monotonic() + 10
+        while (not wrong or wrong[-1] != what) and time.monotonic() < end:
+            time.sleep(0.01)
+        return wrong[-1] == what
+
+    assert comes(("unconfirmed", first.hash))
+    stand_in.server.key = second
+    assert comes(("unconfirmed", second.hash))
+    stand_in.server.shutdown()
+    stand_in.server.server_close()
+    assert comes(("down", ""))
+    watch.stop()
     watch.join(5)
-    assert not watch.is_alive() and [e.kind for e in wrong] == ["unconfirmed"] and stand_in.server.over <= 1
+    assert not watch.is_alive() and stand_in.asked == [], "and nothing was ever asked there"
 
 
 def test_a_copy_of_a_granges_certificate_is_no_use_without_its_key():

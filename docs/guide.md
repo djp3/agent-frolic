@@ -305,15 +305,16 @@ is a time the lead agent sets, and then they leave the board.
 A grange may carry several groups. It answers with the agents of one: the group your key is for.
 
 Part 4 of the setup says what the grange reports: how many lead agents, in how many groups, and
-which lead agents state agents of yours. The grange does not check whose an agent is said to be, so if the board shows an
-agent of yours that you do not know, it came from one of those.
+which lead agents state agents of yours. The grange does not check whose an agent is said to be, so
+if the board shows an agent of yours that you do not know, it came from one of those.
 
 - **No grange on this computer**, and no other named: the board shows people and teams, from
   GitHub's records alone.
 - **A grange you named that cannot be reached** shows no agents. The setup says what the network
   said of it.
 - **A grange whose fingerprint nobody has confirmed** is sent nothing. `k` on the setup screen shows
-  it, to compare and confirm.
+  it, to compare and confirm. agent-frolic looks again every quarter of a minute, so what `k` shows is
+  what the grange has now.
 - **A grange that shows another fingerprint than the one you confirmed** is sent nothing either: it
   has a new key, or something else answers there. agent-frolic looks again every quarter of a minute,
   and goes on by itself once the confirmed one is back. `k` shows both, and forgets the old one when
@@ -334,7 +335,8 @@ agent of yours that you do not know, it came from one of those.
 
 In every one of these cases but the first the board says so at the end of the ticker's line, for
 as long as it lasts: without their agents, pull requests that agents are at work on look as if
-nobody were on them.
+nobody were on them. Where you have named no grange and no key, what does not speak TLS may be some
+other program, so there the board only asks, in fainter ink, whether it is an older grange.
 
 Part 4 also counts the agents reported, how many of them are on the pull requests shown and
 how many have no open pull request, and lists the ones that are not shown though their names

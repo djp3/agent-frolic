@@ -11,7 +11,7 @@ import main
 from board import fit_hints
 from grange import GrangeError, not_held
 from settings import Settings
-from standins import FakeGrange, drive, screen, settle, team, to_setup, until
+from standins import FakeGrange, dialog, drive, screen, settle, team, to_setup, until
 from test_grange import PICTURE, answering, serve      # noqa: F401 (serve: a fixture)
 from test_grange_setup import SIZE, THE_TEAM, a_board, ask_for
 from test_signkey import PASSPHRASE, a_folder, an_entry
@@ -38,9 +38,10 @@ async def shows(app, pilot, wrong: GrangeError) -> None:
 
 
 async def press_k(app, pilot) -> str:
+    """What the dialog says that k opens."""
     await pilot.press("k")
     await pilot.pause(0.1)
-    return screen(app)
+    return dialog(app)
 
 
 @drive
@@ -61,7 +62,7 @@ async def test_the_first_time_nothing_is_shown_until_the_fingerprint_is_confirme
         drawn = await press_k(app, pilot)
         assert "Is this the grange's fingerprint?" in drawn and "y they are the same: confirm it · n not now" in drawn
         assert NEW in drawn, "whole, on a line of its own"
-        assert "the TLS key that make up prints in agent-grange on this Mac" in " ".join(drawn.replace("│", " ").split())
+        assert "the TLS key that make up prints in agent-grange on this Mac" in drawn
         await pilot.press("n")
         await pilot.pause(0.1)
         assert app.grange_held() == "" and len(FakeGrange.made) == 1
@@ -92,7 +93,7 @@ async def test_a_grange_on_another_computer_is_compared_with_what_its_user_sent(
         await settle(app, pilot)
         await to_setup(app, pilot)
         await shows(app, pilot, not_held(NEW))
-        drawn = " ".join((await press_k(app, pilot)).replace("│", " ").split())
+        drawn = await press_k(app, pilot)
         assert ("Compare it with the one its user sent you, by a way nobody on the network can change: in person, by "
                 "voice, or in a message you both trust.") in drawn and "make up" not in drawn
 
@@ -114,8 +115,7 @@ async def test_another_fingerprint_than_the_confirmed_one_shows_both_and_the_old
         assert "to fix    press k to see both, and what to do" in drawn
         drawn = await press_k(app, pilot)
         assert OLD in drawn and NEW in drawn and "The grange shows another fingerprint" in drawn
-        assert "Forget the old one only if the grange's user says that the key is new." in " ".join(
-            drawn.replace("│", " ").split())
+        assert "Forget the old one only if the grange's user says that the key is new." in drawn
         await pilot.press("y")
         await until(pilot, lambda: len(FakeGrange.made) == 2)
         assert FakeGrange.made[1].held == "" and kept(tmp_path) == {HERE: OLD}, "only this grange's"
@@ -189,6 +189,46 @@ async def test_only_the_fingerprint_that_was_on_the_screen_is_acted_on(isolated,
 
 
 @drive
+async def test_the_fingerprint_to_confirm_is_the_one_the_grange_shows_now(isolated):
+    """Its key is made anew, or it is stopped, before anybody has confirmed the first."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await shows(app, pilot, soon(not_held(OLD)))
+        assert OLD in await press_k(app, pilot)
+        await pilot.press("n")
+        await shows(app, pilot, soon(not_held(NEW)))
+        drawn = await press_k(app, pilot)
+        assert NEW in drawn and OLD not in drawn
+        await pilot.press("n")
+        await shows(app, pilot, soon(GrangeError("down", "No agent-grange is running on this Mac (port 7788).")))
+        assert app.agents_amiss() == "" and "nobody has confirmed" not in screen(app).split("log")[0]
+        await press_k(app, pilot)
+        assert not app.in_dialog() and app.grange_held() == "" and len(FakeGrange.made) == 1
+
+
+@pytest.mark.parametrize("meanwhile", ["another is shown", "it does not answer"])
+@drive
+async def test_the_fingerprint_that_was_compared_is_the_one_confirmed(isolated, tmp_path, meanwhile):
+    """Comparing takes a while. Whatever the grange does by the end of it, what a person said is
+    right is what was on the screen, and the grange is held to that."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await shows(app, pilot, soon(not_held(NEW)))
+        assert NEW in await press_k(app, pilot)
+        await shows(app, pilot, soon(not_held(OLD) if meanwhile == "another is shown" else
+                                     GrangeError("trouble", "The agent-grange on this Mac did not answer.")))
+        await pilot.press("y")
+        await until(pilot, lambda: len(FakeGrange.made) == 2)
+        assert FakeGrange.made[1].held == NEW and kept(tmp_path) == {HERE: NEW}
+
+
+@drive
 async def test_k_says_so_when_there_is_no_fingerprint_yet(isolated):
     a_board()
     app = main.Frolic()
@@ -224,7 +264,7 @@ async def test_an_address_that_is_not_encrypted_is_refused_with_the_one_to_give(
         await to_setup(app, pilot)
         await ask_for(app, pilot, place="http://192.168.1.20:7788")
         assert ("That names no grange: http:// is not encrypted, and no grange is asked without that: give it as "
-                "https://") in " ".join(screen(app).replace("│", " ").split())
+                "https://") in dialog(app)
         assert [there.host for there in FakeGrange.made] == ["127.0.0.1"]
 
 

@@ -1698,14 +1698,15 @@ class Board(Screen):
         room for it, not the other way about.
 
         When nothing is amiss, the same place says, in fainter ink and with no mark, that
-        an agent is not shown because its name fits two pull requests (Frolic.agents_tied).
-        That is one name to put right, not the agents gone: in a window too narrow for both,
-        it is the one that gives way."""
+        an agent is not shown because its name fits two pull requests (Frolic.agents_tied), or
+        that what is on the grange's port may be an old one (Frolic.agents_doubtful). The first
+        is one name to put right, and the second may be nothing to do with agents: in a window
+        too narrow for both, it is the one that gives way."""
         amiss = self.app.agents_amiss()
-        tied = "" if amiss else self.app.agents_tied()
-        if not amiss and not tied:
+        quiet = "" if amiss else self.app.agents_doubtful() or self.app.agents_tied()
+        if not amiss and not quiet:
             return line
-        mark = Text("✗ ", style=CRIT).append(amiss, style=INK2) if amiss else Text(tied, style=MUTED)
+        mark = Text("✗ ", style=CRIT).append(amiss, style=INK2) if amiss else Text(quiet, style=MUTED)
         try:
             width = self.query_one("#events", Rows).size.width
         except NoMatches:

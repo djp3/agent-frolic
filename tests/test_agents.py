@@ -1780,17 +1780,29 @@ async def test_a_grange_that_does_not_speak_tls_is_said_to_be_so_with_how_to_upd
 
 
 @drive
-async def test_some_other_server_on_the_granges_port_is_no_trouble_where_nobody_uses_a_grange(isolated):
+async def test_what_does_not_speak_tls_is_asked_about_quietly_where_no_grange_was_named(isolated):
+    """It may be some other server. It may also be a grange from before 1.3.0, which needed no key:
+    its agents were on the board until this version, so their going is not passed over."""
     a_board()
     app = main.Frolic()
     async with app.run_test(size=(170, 46)) as pilot:
         await settle(app, pilot)
-        FakeGrange.answers.put(grange.not_encrypted())
+        plain = grange.not_encrypted()
+        plain.retry = 0.01
+        FakeGrange.answers.put(plain)
         await until(pilot, lambda: app.grange_state == "plain")
         assert app.agents_amiss() == "" and "✗" not in ticker(app)
+        assert ticker(app).endswith("no agents shown: is agent-grange older than 1.5.0? · s says more")
         assert [style for _, line, style in app.lines if line == grange.not_encrypted().said] == [main.INK2]
         await to_setup(app, pilot)
-        assert "grange    what answers there does not speak TLS: nothing is sent to it (port 7788)" in screen(app)
+        drawn = screen(app)
+        assert "grange    what answers there does not speak TLS: nothing is sent to it (port 7788)" in drawn
+        assert "to fix    make update in the grange's folder, if it is older than 1.5.0" in drawn
+        FakeGrange.answers.put(GrangeError("down", "No agent-grange is running on this Mac (port 7788)."))
+        await until(pilot, lambda: app.grange_state == "down")
+        await pilot.press("s")
+        await pilot.pause(0.3)
+        assert app.agents_doubtful() == "" and "agent-grange" not in ticker(app)     # gone with its cause
 
 
 @drive
