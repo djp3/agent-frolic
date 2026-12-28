@@ -57,6 +57,16 @@ def key_path(named: str) -> Path:
         return Path(named)
 
 
+def key_whole(named: str) -> str:
+    """The same name, good wherever the app is started: one that says no folder to start from
+    (k.pem, keys/k.pem) is in the folder the app runs in now, and gets that folder. One with ~
+    stays as it is. Never raises."""
+    try:
+        return named if not named or key_path(named).is_absolute() else os.path.abspath(named)
+    except OSError:                     # the folder the app runs in is gone
+        return named
+
+
 def secret_name(path: Path) -> str:
     """The name a key file's passphrase is kept under: made from where the file is, so that an
     app given another key file keeps both, and says nothing of either."""

@@ -3,6 +3,7 @@
 """Naming the grange that is asked and the key its calls are signed with: the setup's g, the
 environment, and what the setup and the board say of both."""
 import json
+import os
 import threading
 
 import pytest
@@ -224,6 +225,44 @@ async def test_g_names_the_key_file_and_takes_its_passphrase_once(isolated, tmp_
         await pilot.pause()
         assert "its passphrase (leave empty to use the one in your Keychain)" in screen(again)
         assert again.screen.query_one("#passphrase", Input).value == ""
+
+
+@drive
+async def test_a_key_named_without_its_folder_is_found_when_the_app_starts_in_another(isolated, tmp_path, monkeypatch):
+    keys, elsewhere = tmp_path / "keys", tmp_path / "elsewhere"
+    keys.mkdir(), elsewhere.mkdir()
+    path = a_folder(keys, an_entry())
+    a_board()
+    monkeypatch.chdir(keys)
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=path.name, passphrase=PASSPHRASE)
+        await until(pilot, lambda: len(FakeGrange.made) == 2)
+        assert app.signer.status.state == "ready"
+        kept = saved(tmp_path)["grange_key_file"]
+        assert os.path.isabs(kept) and os.path.samefile(kept, path)
+    monkeypatch.chdir(elsewhere)
+    again = main.Frolic()
+    async with again.run_test(size=SIZE) as pilot:
+        await settle(again, pilot)
+        await until(pilot, lambda: len(FakeGrange.made) == 3)
+        assert again.signer.status.state == "ready"
+
+
+@drive
+async def test_a_key_file_whose_name_is_too_long_with_its_folder_is_refused(isolated, tmp_path, monkeypatch):
+    """It would be saved, and then dropped as no name of a file at the next start."""
+    monkeypatch.chdir(tmp_path)
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key="k" * Settings.KEY_FILE_MOST)
+        assert "That is not the name of a file: it is too long" in screen(app)
+        assert places() == [("127.0.0.1", 7788)] and not (tmp_path / "settings.json").exists()
 
 
 @drive

@@ -5,6 +5,7 @@ passphrase the system's store keeps, and with no key but a read-only agent's.
 
 The store here is the stand-in every test has (conftest.py's MemoryKeychain)."""
 import base64
+import os
 from pathlib import Path
 
 import pytest
@@ -150,3 +151,17 @@ def test_a_key_file_named_from_the_home_folder_is_found_there(tmp_path, monkeypa
     assert signing.key_path("~/mira-reader-private.pem") == tmp_path / "mira-reader-private.pem"
     assert signer("~/mira-reader-private.pem").open(PASSPHRASE).state == "ready"
     assert signing.key_path("~nobody-of-that-name/k.pem") == Path("~nobody-of-that-name/k.pem")
+
+
+def test_a_key_file_named_without_its_folder_gets_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    monkeypatch.chdir(keys)
+    here = os.getcwd()
+    assert signing.key_whole("k.pem") == signing.key_whole("./k.pem") == os.path.join(here, "k.pem")
+    assert signing.key_whole("../k.pem") == os.path.join(os.path.dirname(here), "k.pem")
+    for whole in ("", "/somewhere/k.pem", "~/k.pem"):            # these mean the same from anywhere
+        assert signing.key_whole(whole) == whole
+    keys.rmdir()
+    assert signing.key_whole("k.pem") == "k.pem"                 # there is no folder to give it

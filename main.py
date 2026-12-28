@@ -108,7 +108,7 @@ from pulls import (PullRead, PullRequest, RepoPulls, fetch_pull, fetch_pulls, is
                    team_slug, with_pulls)
 from repos import Repo, RepoStore, parse
 from settings import GRANGE_ENV, Settings, grange_named, key_file_of
-from signing import Signer, key_path
+from signing import Signer, key_path, key_whole
 from theme import (AXIS, CRIT, DIVIDER, GOOD, INK, INK2, MUTED, PLANE, RAISED, SURFACE,
                    WAITING, WARN)
 from tunnel import Tunnel, TunnelError, clean_domain, hook_url, wait_reachable
@@ -769,12 +769,17 @@ class Frolic(App):
             host, port = address.parse(text) if text else (None, None)
             return host or usual.grange_host, port or usual.grange_port
 
+        def key_in(text: str) -> str | None:
+            """The key file as the settings keep it: found by the next start too, wherever that is."""
+            named = key_file_of(text)
+            return named and key_file_of(key_whole(named))
+
         def check(values: dict) -> str | None:
             try:
                 place_of(values["place"])
             except ValueError as why:
                 return f"That names no grange: {why}."
-            if key_file_of(values["key"]) is None:
+            if key_in(values["key"]) is None:
                 return "That is not the name of a file: it is too long, or holds a character that is not seen."
             if values["passphrase"] and not values["key"]:
                 return "Name the key file too: a passphrase is some file's."
@@ -784,7 +789,7 @@ class Frolic(App):
             if values is None:
                 return
             settings.grange_host, settings.grange_port = self.grange_at = place_of(values["place"])
-            settings.grange_key_file = key_file_of(values["key"]) or ""
+            settings.grange_key_file = key_in(values["key"]) or ""
             self.grange_env = (None, None)        # what is typed is the newest word, for this run too
             if not settings.save():
                 self.say("the grange was not saved: the settings file could not be written, and the log says why", INK)
