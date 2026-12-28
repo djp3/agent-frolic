@@ -4,11 +4,11 @@
 What signs the calls to a grange: the key the settings name, opened once, and held while the app
 runs.
 
-A grange of agent-grange 1.3.0 or later answers no call that is not signed. agent-frolic signs as
-a read-only agent, with the key in the file the settings name (Settings.grange_key_file) and with
-no other kind of key: signkey.py opens the file, finds the entry file beside it that says whose
-key it is, and turns away a key that is not a read-only agent's. A Signer is that key and what
-became of opening it. Its `status` is what the setup says of it, and `headers` signs one call.
+A grange answers no call that is not signed, and agent-frolic makes none. It signs as a read-only
+agent, with the key in the file the settings name (Settings.grange_key_file) and with no other
+kind of key: signkey.py opens the file, finds the entry file beside it that says whose key it is,
+and turns away a key that is not a read-only agent's. A Signer is that key and what became of
+opening it. Its `status` is what the setup says of it, and `headers` signs one call.
 
 The key's file is under a passphrase. It is typed once, in the setup, and kept from then on in the
 system's own store for secrets (keychain.py), under a name made from where the file is. It is in
@@ -38,8 +38,8 @@ ASKING = ("locked", "wrong passphrase")  # the two ways a key file says it wants
 
 @dataclass(frozen=True)
 class Signing:
-    """What became of the key. `state` is "none" (no key file is named, and the calls go
-    unsigned), "unopened" (it has not been tried yet), "ready", "locked" (it wants a passphrase
+    """What became of the key. `state` is "none" (no key file is named, and no call is
+    made), "unopened" (it has not been tried yet), "ready", "locked" (it wants a passphrase
     it was not given) or "problem" (it cannot be used); `words` says why, in a few words."""
     state: str
     words: str = ""

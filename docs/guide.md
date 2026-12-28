@@ -290,45 +290,53 @@ its name fits. The same goes for an agent on no pull request whose name fits two
 repositories.
 
 agent-frolic asks one agent-grange: the one on this computer, unless you [name
-another](../README.md#a-grange-on-another-computer). From release 1.3.0 a grange answers only calls
-that are signed, with [a key your group's super user
-makes](../README.md#the-key-agent-frolic-signs-with). When one answers, the agents appear. The grange
-holds each question until something changes, so an agent that starts or stops shows within moments.
+another](../README.md#a-grange-on-another-computer). It has to be of release 1.5.0 or later. Every
+connection to it is encrypted, and it is asked only once you have confirmed [its
+fingerprint](../README.md#the-granges-fingerprint). Every question is signed, with [a key your group's
+super user makes](../README.md#the-key-agent-frolic-signs-with). When it answers, the agents appear. The
+grange holds each question until something changes, so an agent that starts or stops shows within
+moments.
 
 What the grange holds is a list of agents from each lead agent: the program that speaks for the
 agents on one computer and signs what it says of them. A lead agent that stops (its computer
 is closed, say) is not marked: its agents stay as it last said until its list runs out, which
 is a time the lead agent sets, and then they leave the board.
 
-A grange may carry several groups. From release 1.3.0 it answers with the agents of one: the group
-your key is for. An older one answers with them all. There, a lead agent that speaks in more than one of them, under
-the same name and with the same key, has each of its agents on the board once. Under another
-name or with another key it is taken for another lead agent, and its agents are drawn again:
-each group gives out its own names, so a name alone does not say that two are one.
+A grange may carry several groups. It answers with the agents of one: the group your key is for.
 
 Part 4 of the setup says what the grange reports: how many lead agents, in how many groups, and
-which lead agents state agents of yours, with the groups each speaks in when there is more than
-one group. The grange does not check whose an agent is said to be, so if the board shows an
-agent of yours that you do not know, it came from one of those.
+which lead agents state agents of yours. The grange does not check whose an agent is said to be, so
+if the board shows an agent of yours that you do not know, it came from one of those.
 
 - **No grange on this computer**, and no other named: the board shows people and teams, from
   GitHub's records alone.
 - **A grange you named that cannot be reached** shows no agents. The setup says what the network
   said of it.
-- **A grange that turns agent-frolic away** answers, but not to this key, or to none. The setup says
-  why and what puts it right: no key is named, its passphrase is missing, it was removed or
-  replaced, it is for a group the grange does not carry, or the two computers' clocks are more than
-  a minute apart. A grange that has just started may not have heard of your key yet: that passes by
-  itself.
+- **A grange whose fingerprint nobody has confirmed** is sent nothing. `k` on the setup screen shows
+  it, to compare and confirm. agent-frolic looks again every quarter of a minute, so what `k` shows is
+  what the grange has now.
+- **A grange that shows another fingerprint than the one you confirmed** is sent nothing either: it
+  has a new key, or something else answers there. agent-frolic looks again every quarter of a minute,
+  and goes on by itself once the confirmed one is back. `k` shows both, and forgets the old one when
+  you say so.
+- **No key to sign with**: none is named, or its passphrase is missing. Nothing is sent until there is
+  one, and `g` names it.
+- **A grange that turns agent-frolic away** answers, but not to this key. The setup says why and what
+  puts it right: the key was removed or replaced, it is for a group the grange does not carry, or
+  the two computers' clocks are more than a minute apart. A grange that has just started may not have
+  heard of your key yet: that passes by itself.
 - **A grange that stops answering**: what it last reported stays for a minute, and is then
   taken off the board.
-- **A grange that is out of date** shows no agents until it is updated: one that says so itself,
-  and one from before release 1.2.0, whose answers this version does not read. The setup shows
-  the command to run in the grange's folder (`make update`).
+- **A grange that is out of date** says so itself, and shows no agents until it is updated. The setup
+  shows the command to run in the grange's folder (`make update`).
+- **What does not speak TLS** is sent nothing: it is a grange from before release 1.5.0, which
+  `make update` brings up to date, or some other server on that port. agent-frolic never falls back
+  to a connection that is not encrypted.
 
 In every one of these cases but the first the board says so at the end of the ticker's line, for
 as long as it lasts: without their agents, pull requests that agents are at work on look as if
-nobody were on them.
+nobody were on them. Where you have named no grange and no key, what does not speak TLS may be some
+other program, so there the board only asks, in fainter ink, whether it is an older grange.
 
 Part 4 also counts the agents reported, how many of them are on the pull requests shown and
 how many have no open pull request, and lists the ones that are not shown though their names
@@ -345,4 +353,5 @@ times that.
 `grange_host` and `grange_port` are where the agent-grange is: `127.0.0.1` and 7788 unless you
 change them. The port is `GRANGE_PORT` in the grange's `.env`. `grange_key_file` is the file of the
 key the calls to it are signed with. `g` on the setup screen sets all three, and `AGENT_FROLIC_GRANGE`
-in the environment names another address, port or both for one run.
+in the environment names another address, port or both for one run. `grange_tls_keys` has the
+fingerprint you confirmed for each grange, by its address and port, and `k` changes it.

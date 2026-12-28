@@ -14,6 +14,7 @@ built and released.
 | `githubapi.py`, `pulls.py` | GitHub: its API, and the pull requests read from it |
 | `webhook.py`, `tunnel.py` | GitHub's webhooks: the receiver on this computer, and the ngrok tunnel that leads to it |
 | `grange.py`, `address.py` | the team's agents, read from an agent-grange: the one on this computer, or one at another address |
+| `grange_tls.py` | the encrypted connection to a grange, and holding the grange to the key a person confirmed |
 | `signkey.py`, `signing.py` | the key the calls to a grange are signed with: opening its file, whose it is, and signing |
 | `settings.py`, `repos.py`, `keychain.py`, `apppaths.py` | the settings, the list of repositories, the secrets, and where files go |
 | `desktop.py`, `mac_desktop.py`, `linux_desktop.py` | what differs between systems: see [Platforms](#platforms) |

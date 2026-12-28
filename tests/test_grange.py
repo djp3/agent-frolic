@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Don Patterson
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The agent-grange, asked for the team's agents: a small server stands in for it."""
+"""The agent-grange, asked for the team's agents: a small server stands in for it, on an encrypted
+port as a grange's is, whose fingerprint was confirmed. test_grange_tls.py has the rest of that."""
 import base64
 import errno
 import hashlib
@@ -8,7 +9,7 @@ import json
 import socket
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 import pytest
 
@@ -19,6 +20,8 @@ import signkey
 from grange import Grange, GrangeError, Lead, Reading, Reported, Watch
 from signing import Signer, Signing
 from test_signkey import PASSPHRASE, PEM, a_folder, an_entry, checks
+from tls_standins import HELD, TLS, TlsServer
+from tls_standins import serve as encrypted
 
 SOON, LATER = 1798034700000, 1798034800000     # when a statement stops standing: 14:05:00 and 14:06:40 UTC
 def agent(owner, name, state):
@@ -44,7 +47,7 @@ def known(its_id, public=None):
 
 
 def picture(*groups, cursor=1, **more):
-    """An answer of agent-grange 1.2.0: `groups` are (name, lead agent, …)."""
+    """An answer of a grange: `groups` are (name, lead agent, …)."""
     return {"cursor": cursor, "grange": "djp3", "incarnation": 1763323200123,
             "groups": [{"name": name, "lead_agents": list(leads)} for name, *leads in groups], **more}
 
@@ -58,20 +61,14 @@ PICTURE = picture(("default",
                    lead("djp3-farm", agent("djp3", "acme-web-pr-98 fix tests", "busy")),
                    lead("mira-farm", agent("mira", "proj-12-pr-7 docs", "idle"),
                         agent("mira", "proj-12-pr-9 review", "waiting"))), cursor=9124)
-BEFORE = {                        # as agent-grange answered before release 1.2.0
-    "cursor": 9124, "grange": "djp3", "incarnation": 1763323200123,
-    "granges": [
-        {"grange": "djp3", "seen_age_s": 0.0, "farm_age_s": 7.2, "farm_stale": False,
-         "agents": [{"owner": "djp3", "name": "acme-web-pr-98 fix tests", "state": "busy"}]},
-    ],
-}
 
 
 class StandIn:
     """A server on this machine that answers as a test says: `answer(path)` gives
-    (status, headers, body). It keeps the paths it was asked for, and the headers they came with."""
+    (status, headers, body). It keeps the paths it was asked for, and the headers they came with.
+    `key` is the TLS key it shows."""
 
-    def __init__(self, answer):
+    def __init__(self, answer, key=TLS):
         self.asked: list[str] = []
         self.came_with: list = []
         self.hold = threading.Event()             # an answer that waits on this is a held question
@@ -96,8 +93,7 @@ class StandIn:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = TlsServer(("127.0.0.1", 0), Handler, key)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
 
@@ -111,12 +107,35 @@ class StandIn:
 def serve():
     made = []
 
-    def start(answer):
-        made.append(StandIn(answer))
+    def start(answer, **more):
+        made.append(StandIn(answer, **more))
         return made[-1]
     yield start
     for one in made:
         one.close()
+
+
+READY = Signing("ready", key_file="k.pem", agent="mira-frolic", group="staging", key_serial=4)
+
+
+class Signs(Signer):
+    """A key that is open and signs, or one of which `status` says what is wrong and that does not."""
+
+    def __init__(self, status=READY):
+        super().__init__()
+        self.said = status
+
+    @property
+    def status(self):
+        return self.said
+
+    def headers(self, method, target, body=None):
+        return {"Grange-Signer-Id": self.said.agent} if self.said.state == "ready" else {}
+
+
+def a_grange(port=grange.PORT, host=grange.HOST, signer=None, held=HELD) -> Grange:
+    """The grange there, with a key to sign with and its fingerprint confirmed."""
+    return Grange(port, host, signer or Signs(), held)
 
 
 def answering(body, status=200, **headers):
@@ -138,7 +157,7 @@ def free_port() -> int:
 # ---- the answer ------------------------------------------------------------------------
 
 def test_the_whole_picture_is_read_each_lead_agent_with_its_agents(serve):
-    got = Grange(serve(answering(PICTURE)).port).read()
+    got = a_grange(serve(answering(PICTURE)).port).read()
     assert (got.cursor, got.grange, got.groups) == (9124, "djp3", ("default",))
     assert got.leads == (
         Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98 fix tests", "busy", "djp3-farm"),),
@@ -151,7 +170,7 @@ def test_the_whole_picture_is_read_each_lead_agent_with_its_agents(serve):
 
 def test_each_agent_keeps_the_lead_agent_that_states_it(serve):
     """The grange checks no account: who says an agent is someone's is all that stands behind it."""
-    got = Grange(serve(answering(PICTURE)).port).read()
+    got = a_grange(serve(answering(PICTURE)).port).read()
     assert [a.lead for a in got.reported()] == ["djp3-farm", "mira-farm", "mira-farm"]
     said = picture(("default", lead("mira-farm", agent("djp3", "acme-web-pr-98", "busy"))))
     assert grange.parse(said).reported() == [Reported("djp3", "acme-web-pr-98", "busy", "mira-farm")]
@@ -262,7 +281,7 @@ def test_a_time_that_is_not_one_loses_to_any_that_is_and_voids_nothing(expires_a
 
 def test_the_first_question_has_no_cursor_and_the_next_carries_the_last(serve):
     stand_in = serve(answering(PICTURE))
-    there = Grange(stand_in.port)
+    there = a_grange(stand_in.port)
     first = there.read()
     there.read(after=first.cursor)
     there.read(after=first.cursor, wait=2.5)
@@ -274,26 +293,34 @@ def meeting(monkeypatch, wrong) -> list:
     tried = []
 
     class Meets:
-        sock = None
+        def __init__(self, *_):
+            self.seconds = None
 
-        def __init__(self, host, port, timeout):
-            tried.append((host, port, timeout))
+        def settimeout(self, seconds):
+            self.seconds = seconds
 
-        def connect(self):
+        def connect(self, where):
+            tried.append((*where, self.seconds))
             raise wrong
 
         def close(self):
             pass
 
-    monkeypatch.setattr(grange.http.client, "HTTPConnection", Meets)
+    def found(host, port, **_):
+        if isinstance(wrong, socket.gaierror):
+            raise wrong
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (host, port))]
+
+    monkeypatch.setattr(grange.socket, "getaddrinfo", found)
+    monkeypatch.setattr(grange.socket, "socket", Meets)
     return tried
 
 
 def test_the_grange_on_this_machine_is_asked_unless_another_is_named(monkeypatch):
     tried = meeting(monkeypatch, ConnectionRefusedError())
-    assert failure(Grange().read).kind == "down" and failure(Grange(7790).read).kind == "down"
-    assert failure(Grange(17981, "192.168.1.20").read).kind == "down"
-    assert failure(Grange(7788, "fd7a::5").read).kind == "down"
+    assert failure(a_grange().read).kind == "down" and failure(a_grange(7790).read).kind == "down"
+    assert failure(a_grange(17981, "192.168.1.20").read).kind == "down"
+    assert failure(a_grange(7788, "fd7a::5").read).kind == "down"
     assert [(host, port) for host, port, _ in tried] == [
         ("127.0.0.1", 7788), ("127.0.0.1", 7790), ("192.168.1.20", 17981), ("fd7a::5", 7788)]
     assert {seconds for _, _, seconds in tried} == {grange.REACH}         # not the half minute a question is held
@@ -314,7 +341,7 @@ def test_each_question_is_signed_over_the_very_words_it_is_asked_in(serve, tmp_p
     """As a grange checks one (its requirements, R5.45): the text is put together from what
     came, and the signature is over that."""
     stand_in = serve(answering(PICTURE))
-    there = Grange(stand_in.port, signer=a_signer(tmp_path, an_entry(group="staging", serial=4)))
+    there = a_grange(stand_in.port, signer=a_signer(tmp_path, an_entry(group="staging", serial=4)))
     there.read()
     there.read(after=9124, wait=2.5)
     assert stand_in.asked == ["/v1/agents", "/v1/agents?after=9124&wait=2.5"]
@@ -328,45 +355,56 @@ def test_each_question_is_signed_over_the_very_words_it_is_asked_in(serve, tmp_p
     assert first != second
 
 
-def test_with_no_key_a_question_goes_unsigned_as_a_grange_before_1_3_0_takes_it(serve, tmp_path):
+UNSIGNED = {      # what became of the key: why nothing is asked, and what puts that right
+    "none": ("no key is named here", "press g to name the key file your group's super user makes for you"),
+    "locked": ("the key here is not open", "press g to type its passphrase"),
+    "unopened": ("the key here is not open", "press g to type its passphrase"),
+    "problem": ("the key here cannot be used", "press g to name another key file"),
+}
+
+
+@pytest.mark.parametrize("state", UNSIGNED)
+def test_with_no_key_to_sign_with_nothing_is_asked(serve, state):
+    """The grange is reached, and shows that it is the confirmed one; no question follows."""
+    stand_in, (why, fix) = serve(answering(PICTURE)), UNSIGNED[state]
+    wrong = failure(a_grange(stand_in.port, signer=Signs(Signing(state))).read)
+    assert (wrong.kind, wrong.retry, wrong.why) == ("unsigned", grange.RETRY_DOWN, why) and wrong.fix.startswith(fix)
+    assert wrong.said == (f"The agent-grange on this Mac answers signed calls only, and {why}, so nothing is sent to it. "
+                          f"What puts it right: {wrong.fix}.")
+    assert stand_in.asked == []
+
+
+def test_with_no_signer_at_all_and_with_a_key_not_opened_yet_nothing_is_asked(serve, tmp_path):
     stand_in = serve(answering(PICTURE))
-    assert Grange(stand_in.port).read().cursor == 9124
-    Grange(stand_in.port, signer=Signer(str(a_folder(tmp_path, an_entry())))).read()       # not opened yet
-    assert not [name for came in stand_in.came_with for name in came if name.lower().startswith("grange-")]
+    for signer in (None, Signer(str(a_folder(tmp_path, an_entry())))):
+        assert failure(Grange(stand_in.port, signer=signer, held=HELD).read).kind == "unsigned"
+    assert stand_in.asked == []
 
 
-READY = Signing("ready", key_file="k.pem", agent="mira-frolic", group="staging", key_serial=4)
-REFUSALS = {      # the code, what comes beside it and what the calls are signed with: why, what puts it right
-    "no key": ("call_not_signed", {}, Signing("none"), "no key is named here", "press g to name the key file"),
-    "a locked key": ("call_not_signed", {}, Signing("locked"), "the key here is not open", "press g to type its passphrase"),
-    "an unfit key": ("call_not_signed", {}, Signing("problem"), "the key here cannot be used", "press g to name another"),
-    "another group": ("group_not_carried", {}, READY, "does not carry the group staging", "a grange of that group"),
-    "no super user": ("group_without_superuser_key", {}, READY, "no super user key for the group staging",
+REFUSALS = {      # the code and what comes beside it: why, and what puts it right
+    "another group": ("group_not_carried", {}, "does not carry the group staging", "a grange of that group"),
+    "no super user": ("group_without_superuser_key", {}, "no super user key for the group staging",
                       "GRANGE_GROUPS"),
-    "not known yet": ("no_key_entry", {}, READY, "knows no key for mira-frolic in the group staging", "super user"),
-    "removed": ("key_removed", {"key_serial_remembered": 5}, READY, "the key of mira-frolic was removed", "a new key"),
-    "replaced": ("key_serial_mismatch", {"key_serial_remembered": 5}, READY, "a newer key was made for mira-frolic",
+    "not known yet": ("no_key_entry", {}, "knows no key for mira-frolic in the group staging", "super user"),
+    "removed": ("key_removed", {"key_serial_remembered": 5}, "the key of mira-frolic was removed", "a new key"),
+    "replaced": ("key_serial_mismatch", {"key_serial_remembered": 5}, "a newer key was made for mira-frolic",
                  "the newer key's file"),
-    "ahead of it": ("key_serial_mismatch", {"key_serial_remembered": 3}, READY, "has yet to hear of this key",
+    "ahead of it": ("key_serial_mismatch", {"key_serial_remembered": 3}, "has yet to hear of this key",
                     "in moments"),
-    "another key": ("signature_invalid", {}, READY, "not by the key it knows for mira-frolic", "the entry file"),
-    "a slow clock": ("signed_too_long_ago", {"signed_at": 1798362000000, "grange_clock": 1798362090000}, READY,
+    "another key": ("signature_invalid", {}, "not by the key it knows for mira-frolic", "the entry file"),
+    "a slow clock": ("signed_too_long_ago", {"signed_at": 1798362000000, "grange_clock": 1798362090000},
                      "this Mac's clock is 90 seconds behind the grange's", "set the clock"),
-    "a fast clock": ("signed_too_far_ahead", {"signed_at": 1798362600000, "grange_clock": 1798362000000}, READY,
+    "a fast clock": ("signed_too_far_ahead", {"signed_at": 1798362600000, "grange_clock": 1798362000000},
                      "this Mac's clock is 10 minutes ahead of the grange's", "set the clock"),
-    "a clock with no times": ("signed_too_long_ago", {"signed_at": "now"}, READY, "over a minute behind", "set the clock"),
+    "a clock with no times": ("signed_too_long_ago", {"signed_at": "now"}, "over a minute behind", "set the clock"),
 }
 
 
 @pytest.mark.parametrize("which", REFUSALS)
 def test_a_call_that_is_turned_away_says_why_and_what_puts_it_right(serve, which):
-    reason, beside, key, why, fix = REFUSALS[which]
+    reason, beside, why, fix = REFUSALS[which]
     stand_in = serve(answering({"error": "the grange's own words", "refusal_reason": reason, **beside}, 401))
-
-    class Signs(Signer):
-        status = key
-
-    wrong = failure(Grange(stand_in.port, signer=Signs()).read)
+    wrong = failure(a_grange(stand_in.port).read)
     assert wrong.kind == "refused" and why in wrong.why and fix in wrong.fix
     assert wrong.said == f"The agent-grange on this Mac turns this app away: {wrong.why}. What puts it right: {wrong.fix}."
     assert wrong.retry == (grange.RETRY if reason in grange.PASSING else grange.RETRY_DOWN)
@@ -377,18 +415,11 @@ def test_a_refusal_that_is_not_known_here_is_said_in_the_granges_words(serve, st
     """Its reasons may grow: an app that does not know one shows its words (R5.42). They are
     from outside."""
     said = {"error": "the bar\x1b[31mn is\nfull " + "x" * 999, "refusal_reason": "barn_full"}
-    wrong = failure(Grange(serve(answering(said, status)).port, "localhost").read)
+    wrong = failure(a_grange(serve(answering(said, status)).port, "localhost").read)
     assert wrong.kind == "refused" and wrong.why.startswith("the bar") and "is full xxx" in wrong.why and wrong.fix == ""
     assert "\x1b" not in wrong.said and "\n" not in wrong.said and len(wrong.why) <= grange.FIELD
-    bare = failure(Grange(serve(answering({"refusal_reason": "barn_full"}, status)).port).read)
+    bare = failure(a_grange(serve(answering({"refusal_reason": "barn_full"}, status)).port).read)
     assert (bare.kind, bare.why) == ("refused", "it says barn_full")
-
-
-def test_a_reason_that_speaks_of_a_key_is_the_granges_to_word_when_nothing_was_signed(serve):
-    """Or it would name an agent, and a group, that there are none of."""
-    said = {"error": "no entry for this key", "refusal_reason": "no_key_entry"}
-    wrong = failure(Grange(serve(answering(said, 401)).port).read)
-    assert (wrong.why, wrong.fix) == ("no entry for this key", "")
 
 
 @pytest.mark.parametrize("reason, why", [
@@ -396,14 +427,14 @@ def test_a_reason_that_speaks_of_a_key_is_the_granges_to_word_when_nothing_was_s
     ("x\r\n\t" * 999, "it says " + ("x " * 999)[:grange.FIELD]), (" \n ", "it says nothing of why"), ("", "it says nothing of why")])
 def test_a_code_that_is_not_known_is_said_on_one_line(serve, reason, why):
     """It is written to the log file and drawn on one row, and it is from outside."""
-    bare = failure(Grange(serve(answering({"refusal_reason": reason}, 401)).port).read)
+    bare = failure(a_grange(serve(answering({"refusal_reason": reason}, 401)).port).read)
     assert (bare.kind, bare.why) == ("refused", why) and why in bare.said and "\n" not in bare.said
 
 
 @pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.parametrize("body", [b"<html>401</html>", {"error": "no"}, {"refusal_reason": 7}, ["refusal_reason"]])
 def test_a_401_that_is_not_a_granges_is_trouble_as_any_refusal_is(serve, status, body):
-    wrong = failure(Grange(serve(answering(body, status)).port).read)
+    wrong = failure(a_grange(serve(answering(body, status)).port).read)
     assert (wrong.kind, wrong.said) == ("trouble", f"The agent-grange on this Mac refused the question (HTTP {status}).")
 
 
@@ -418,7 +449,7 @@ def test_a_401_that_is_not_a_granges_is_trouble_as_any_refusal_is(serve, status,
     (PermissionError(errno.EPERM, "Operation not permitted"), "PermissionError")])
 def test_a_grange_elsewhere_that_cannot_be_reached_is_named_with_why(monkeypatch, wrong, why):
     meeting(monkeypatch, wrong)
-    said = failure(Grange(17981, "192.168.1.20").read)
+    said = failure(a_grange(17981, "192.168.1.20").read)
     assert (said.kind, said.retry, said.why) == ("down", grange.RETRY_DOWN, why)
     assert said.said == f"The agent-grange at 192.168.1.20:17981 cannot be reached: {why}."
 
@@ -426,7 +457,7 @@ def test_a_grange_elsewhere_that_cannot_be_reached_is_named_with_why(monkeypatch
 def test_the_macs_own_permission_is_not_spoken_of_on_linux(monkeypatch):
     monkeypatch.setattr(desktop, "current", linux_desktop.LinuxDesktop)
     meeting(monkeypatch, OSError(errno.EHOSTUNREACH, "No route to host"))
-    assert failure(Grange(7788, "192.168.1.20").read).why == "this computer has no way there"
+    assert failure(a_grange(7788, "192.168.1.20").read).why == "this computer has no way there"
 
 
 def test_what_a_grange_elsewhere_says_is_told_with_its_address(serve, monkeypatch):
@@ -436,32 +467,31 @@ def test_what_a_grange_elsewhere_says_is_told_with_its_address(serve, monkeypatc
                         lambda host, *a, **k: real("127.0.0.1" if host == "barn.example" else host, *a, **k))
     body = {"error": "image out of date", "fix": "make update"}
     for answer, says in ((answering(body, 503), "is out of date and answers nothing until it is updated"),
-                         (answering(BEFORE), "is out of date: it answers as releases before 1.2.0 did"),
                          (answering([1]), "answered with something that is not its picture"),
                          (answering(b"[" * 200_000), "answered with something that cannot be read"),
                          (answering({}, 404), "refused the question (HTTP 404)"),
                          (answering({"error": "no", "refusal_reason": "x"}, 401), "turns this app away: no")):
         port = serve(answer).port
-        assert failure(Grange(port, "barn.example").read).said.startswith(f"The agent-grange at barn.example:{port} {says}")
+        assert failure(a_grange(port, "barn.example").read).said.startswith(f"The agent-grange at barn.example:{port} {says}")
 
 
 def test_a_question_is_held_past_the_time_its_grange_is_given_to_take_the_call(serve, monkeypatch):
     monkeypatch.setattr(grange, "REACH", 0.2)
     stand_in = serve(lambda path: (stand_in.hold.wait(0.6), (200, {}, PICTURE))[1])
-    assert Grange(stand_in.port).read(after=1, wait=5).cursor == 9124
+    assert a_grange(stand_in.port).read(after=1, wait=5).cursor == 9124
 
 
 # ---- what is in it is from outside -------------------------------------------------------
 
 def test_a_state_never_seen_before_is_kept_as_it_came(serve):
-    got = Grange(serve(answering(one_agent(name="proj-1-pr-2", state="pondering"))).port).read()
+    got = a_grange(serve(answering(one_agent(name="proj-1-pr-2", state="pondering"))).port).read()
     assert got.reported() == [Reported("djp3", "proj-1-pr-2", "pondering", "djp3-farm")]
 
 
 def test_two_agents_alike_are_two_agents(serve):
     one = agent("djp3", "proj-1-pr-2", "busy")
     body = picture(("default", lead("djp3-farm", one, one)))
-    assert len(Grange(serve(answering(body)).port).read().reported()) == 2
+    assert len(a_grange(serve(answering(body)).port).read().reported()) == 2
 
 
 def test_what_is_not_shaped_as_it_should_be_is_left_out():
@@ -474,7 +504,7 @@ def test_what_is_not_shaped_as_it_should_be_is_left_out():
                 {"github_account": "", "agent_name": "n", "state": "busy"},
                 {"github_account": "djp3", "agent_name": 98, "state": "busy"},
                 {"github_account": "djp3", "agent_name": "proj-1-pr-2", "state": None},
-                {"owner": "djp3", "name": "proj-1-pr-2", "state": "busy"},       # as it was named before 1.2.0
+                {"owner": "djp3", "name": "proj-1-pr-2", "state": "busy"},       # of another form
                 {"github_account": "djp3", "agent_name": "proj-1-pr-2", "state": "busy", "path": "/Users/djp3/secret"}]},
             {"lead_agent": "mira-farm", "expires_at": SOON, "agents": "none"}]},
         {"name": "staging", "lead_agents": "nobody"}]})
@@ -543,7 +573,7 @@ def test_a_field_is_held_to_the_granges_own_limit():
 
 def test_nothing_listening_means_no_grange_is_running():
     port = free_port()
-    wrong = failure(Grange(port).read)
+    wrong = failure(a_grange(port).read)
     assert (wrong.kind, wrong.retry) == ("down", grange.RETRY_DOWN)
     assert wrong.said == f"No agent-grange is running on this Mac (port {port})."
 
@@ -552,7 +582,7 @@ def test_a_grange_out_of_date_says_why_and_how_to_fix_it(serve):
     body = {"error": "stale", "summary": "the release moved on", "details": "…", "built_commit": "4fc66bd",
             "tag": "release", "tag_commit": "0a1b2c3", "fix": "make update\n  (in the grange's checkout)",
             "checked": "2026-11-19T18:00:00Z"}
-    wrong = failure(Grange(serve(answering(body, 503, **{"Retry-After": "45", "Connection": "close"})).port).read)
+    wrong = failure(a_grange(serve(answering(body, 503, **{"Retry-After": "45", "Connection": "close"})).port).read)
     assert (wrong.kind, wrong.retry) == ("stale", 45.0)
     assert (wrong.why, wrong.fix) == ("the release moved on", "make update (in the grange's checkout)")
     assert wrong.said == ("The agent-grange on this Mac is out of date and answers nothing until it is updated: "
@@ -564,7 +594,7 @@ def test_a_grange_out_of_date_says_why_and_how_to_fix_it(serve):
                                            ({"Retry-After": "0"}, 1.0), ({"Retry-After": "-5"}, grange.RETRY_DOWN)])
 def test_how_long_an_out_of_date_grange_is_left_alone(serve, header, waits):
     body = {"error": "image out of date", "tag": "agent-grange-latest"}
-    wrong = failure(Grange(serve(answering(body, 503, **header)).port).read)
+    wrong = failure(a_grange(serve(answering(body, 503, **header)).port).read)
     assert (wrong.kind, wrong.retry, wrong.why, wrong.fix) == ("stale", waits, "", "")
     assert wrong.said == "The agent-grange on this Mac is out of date and answers nothing until it is updated."
 
@@ -575,7 +605,7 @@ def test_a_503_that_does_not_say_the_grange_is_out_of_date_is_passing_trouble(se
     """A container that is restarting, a proxy, something that is no grange: told to update,
     the user would update a grange that is not out of date, and it would be asked again
     only once a minute."""
-    wrong = failure(Grange(serve(answering(body, 503, **{"Retry-After": "60"})).port).read)
+    wrong = failure(a_grange(serve(answering(body, 503, **{"Retry-After": "60"})).port).read)
     assert (wrong.kind, wrong.retry) == ("trouble", grange.RETRY)
     assert wrong.said == "The agent-grange on this Mac refused the question (HTTP 503)." and wrong.fix == ""
 
@@ -590,13 +620,13 @@ def test_what_an_out_of_date_grange_says_is_cleaned_and_held_short():
 
 @pytest.mark.parametrize("status", [400, 404, 500])
 def test_any_other_refusal_is_trouble(serve, status):
-    wrong = failure(Grange(serve(answering({"error": "no"}, status)).port).read)
+    wrong = failure(a_grange(serve(answering({"error": "no"}, status)).port).read)
     assert (wrong.kind, wrong.said) == ("trouble", f"The agent-grange on this Mac refused the question (HTTP {status}).")
 
 
 def test_an_answer_nested_too_deep_to_read_is_trouble_and_not_a_failure_of_the_apps_own(serve):
     deep = b'{"cursor": 1, "groups": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
-    wrong = failure(Grange(serve(answering(deep)).port).read)
+    wrong = failure(a_grange(serve(answering(deep)).port).read)
     assert wrong.kind == "trouble"
     assert wrong.said == "The agent-grange on this Mac answered with something that cannot be read (RecursionError)."
 
@@ -608,7 +638,7 @@ def test_what_the_app_does_not_show_is_not_read_so_nothing_in_it_can_void_the_an
                       "public_key": "ml-dsa-44:djp3-farm"}, "sig": {"not": "a signature"}}
     said = lead("djp3-farm", agent("djp3", "acme-web-pr-98", "busy"), key=odd,
                 key_serial=10 ** 400, statement_serial={"not": "a number"})
-    got = Grange(serve(answering(picture(("default", said), incarnation=[10 ** 400]))).port).read()
+    got = a_grange(serve(answering(picture(("default", said), incarnation=[10 ** 400]))).port).read()
     assert got == Reading(1, "djp3", ("default",), (
         Lead("default", "djp3-farm", SOON, (Reported("djp3", "acme-web-pr-98", "busy", "djp3-farm"),),
              known("djp3-farm")),))
@@ -624,34 +654,18 @@ def test_a_key_as_long_as_they_are_is_no_trouble(serve):
     body = picture(("default", *(lead(f"lead-{i}", agent("djp3", f"acme-web-pr-{i}", "busy"), key=long(i))
                                  for i in range(100))))
     assert len(json.dumps(body)) > 500_000
-    got = Grange(serve(answering(body)).port).read()
+    got = a_grange(serve(answering(body)).port).read()
     assert len(got.reported()) == 100 and len({one.key for one in got.leads}) == 100
     assert all(len(one.key) == 64 for one in got.leads)             # known by a digest: the key is not kept
 
 
-# ---- a grange from before release 1.2.0 --------------------------------------------------
-
-def test_an_answer_in_the_form_from_before_1_2_0_says_the_grange_is_out_of_date(serve):
-    """It listed granges, each with what its agent-farm reported. Nothing of it is read."""
-    wrong = failure(Grange(serve(answering(BEFORE)).port).read)
-    assert (wrong.kind, wrong.retry) == ("stale", grange.RETRY_DOWN)
-    assert (wrong.why, wrong.fix) == ("it answers as releases before 1.2.0 did", "make update")
-    assert wrong.said == ("The agent-grange on this Mac is out of date: it answers as releases before 1.2.0 did, "
-                          "and this agent-frolic reads 1.2.0 and later. To update it, in its folder: make update")
-
-
-def test_an_answer_with_both_forms_in_it_is_read_by_its_groups():
-    got = grange.parse(dict(BEFORE, groups=PICTURE["groups"]))
-    assert [a.lead for a in got.reported()] == ["djp3-farm", "mira-farm", "mira-farm"]
-
-
 def test_an_answer_that_is_not_json_is_trouble(serve):
-    assert failure(Grange(serve(answering(b"<html>hello</html>")).port).read).kind == "trouble"
+    assert failure(a_grange(serve(answering(b"<html>hello</html>")).port).read).kind == "trouble"
 
 
 def test_an_answer_too_large_to_be_a_picture_is_not_read_to_its_end(serve, monkeypatch):
     monkeypatch.setattr(grange, "MOST_BYTES", 200)
-    wrong = failure(Grange(serve(answering({"cursor": 1, "grange": "g" * 500})).port).read)
+    wrong = failure(a_grange(serve(answering({"cursor": 1, "grange": "g" * 500})).port).read)
     assert wrong.kind == "trouble"
     assert wrong.said == "The agent-grange on this Mac answered with more than a picture holds."
 
@@ -660,7 +674,7 @@ def test_a_grange_that_never_answers_is_given_up_on(serve, monkeypatch):
     monkeypatch.setattr(grange, "SLACK", 0.2)
     stand_in = serve(lambda path: (stand_in.hold.wait(5), (200, {}, PICTURE))[1])
     began = time.monotonic()
-    wrong = failure(lambda: Grange(stand_in.port).read(after=9124, wait=0.1))
+    wrong = failure(lambda: a_grange(stand_in.port).read(after=9124, wait=0.1))
     assert wrong.kind == "trouble" and "TimeoutError" in wrong.said and time.monotonic() - began < 3
 
 
@@ -668,7 +682,7 @@ def test_a_grange_that_never_answers_is_given_up_on(serve, monkeypatch):
 
 def test_a_held_question_is_given_up_at_once_when_the_app_leaves(serve):
     stand_in = serve(lambda path: (stand_in.hold.wait(20), (200, {}, PICTURE))[1])
-    there = Grange(stand_in.port)
+    there = a_grange(stand_in.port)
     ended = []
 
     def ask():
@@ -699,8 +713,9 @@ def held_mid_answer(head: bytes):
 
     def serve_one():
         conn, _ = listening.accept()
-        conn.recv(4096)
-        conn.sendall(head)
+        over = encrypted(conn)
+        over.makefile().readline()
+        over.sendall(head)
         sent.set()
         let_go.wait(20)
         conn.close()
@@ -719,7 +734,7 @@ def test_a_question_stalled_in_the_middle_of_its_answer_is_given_up_at_once_too(
     """For an answer that says the connection will close, http.client has let go of its
     socket by the time the body is read: this one keeps its own."""
     port, let_go, sent = held_mid_answer(head)
-    there, ended = Grange(port), []
+    there, ended = a_grange(port), []
 
     def ask():
         try:
@@ -738,7 +753,7 @@ def test_a_question_stalled_in_the_middle_of_its_answer_is_given_up_at_once_too(
 
 def test_closing_as_a_question_ends_is_harmless():
     """The socket it would wake may be shut, or gone, by the time it gets to it."""
-    there, shut = Grange(free_port()), socket.socket()
+    there, shut = a_grange(free_port()), socket.socket()
     shut.close()
     there._sock = shut
     there.close()
@@ -746,7 +761,7 @@ def test_closing_as_a_question_ends_is_harmless():
 
 
 def test_an_answer_that_arrives_as_the_app_leaves_is_not_handed_on(serve):
-    there = Grange(0)
+    there = a_grange(0)
     stand_in = serve(lambda path: (there.close(), (200, {}, PICTURE))[1])
     there.port = stand_in.port
     assert failure(there.read).kind == "closed"
@@ -754,14 +769,14 @@ def test_an_answer_that_arrives_as_the_app_leaves_is_not_handed_on(serve):
 
 def test_nothing_is_asked_once_it_is_closed(serve):
     stand_in = serve(answering(PICTURE))
-    there = Grange(stand_in.port)
+    there = a_grange(stand_in.port)
     there.close()
     assert failure(there.read).kind == "closed" and stand_in.asked == []
-    assert failure(Grange(free_port()).read).kind == "down"         # each grange is closed on its own
+    assert failure(a_grange(free_port()).read).kind == "down"         # each grange is closed on its own
 
 
 def test_closing_twice_or_with_nothing_asked_is_harmless():
-    there = Grange(free_port())
+    there = a_grange(free_port())
     there.close()
     there.close()
 
@@ -1092,7 +1107,7 @@ def test_the_watch_against_a_real_server_follows_a_change(serve):
     held = lambda: (stand_in.hold.wait(20), (200, {}, PICTURE))[1]                                    # noqa: E731
     stand_in = serve(lambda path: (200, {}, answers.pop(0)) if answers else held())
     readings = []
-    watch = Watch(Grange(stand_in.port), readings.append, lambda e: None)
+    watch = Watch(a_grange(stand_in.port), readings.append, lambda e: None)
     watch.start()
     end = time.monotonic() + 5
     while len(stand_in.asked) < 3 and time.monotonic() < end:

@@ -213,8 +213,8 @@ class FakeGrange:
     made: list["FakeGrange"] = []
     failing: Exception | None = None              # set, every question fails so, once the answers are used up
 
-    def __init__(self, port=7788, host="127.0.0.1", signer=None):
-        self.port, self.host, self.signer, self.closed = port, host, signer, threading.Event()
+    def __init__(self, port=7788, host="127.0.0.1", signer=None, held=""):
+        self.port, self.host, self.signer, self.held, self.closed = port, host, signer, held, threading.Event()
         self.called = called(host, port)
         FakeGrange.made.append(self)
 
@@ -296,6 +296,17 @@ async def to_setup(app, pilot):
 
 def screen(app) -> str:
     return "\n".join(strip.text.rstrip() for strip in app.screen._compositor.render_strips())
+
+
+def dialog(app) -> str:
+    """The words of the open dialog, a space between each two, and "" with none open. The screen
+    under it shows on both sides and is drawn anew every second, so on screen() a line of the log
+    can come between two rows of one sentence."""
+    if not app.in_dialog():
+        return ""
+    box = app.screen.query_one("#box").content_region
+    rows = app.screen._compositor.render_strips()[max(0, box.y):box.bottom]
+    return " ".join(" ".join(row.crop(box.x, box.right).text for row in rows).split())
 
 
 async def fill(app, pilot, **values):

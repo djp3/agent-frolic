@@ -682,7 +682,7 @@ def test_the_setups_hints_leave_out_the_seldom_wanted_first_and_keep_the_board_a
     def fitted(width):
         return board.fit_hints(main.SETUP_HINTS, main.SETUP_LEFT_OUT_FIRST, width).plain
 
-    assert fitted(cell_len(full)) == full and fitted(cell_len(full) - 1) == full.replace("W Off  ", "")
+    assert fitted(cell_len(full)) == full and fitted(cell_len(full) - 1) == full.replace("k Fingerprint  ", "")
     last = "s Board  q Quit"
     for width in range(cell_len(last), cell_len(full) + 1):
         shown = fitted(width).split(board.HINT_GAP)
@@ -702,13 +702,13 @@ async def test_the_setups_foot_is_fitted_to_the_window_with_its_keys_lit(isolate
         foot = screen(app).splitlines()[-1]
         assert "s Board  q Quit" in foot and "t Token" in foot and "…" not in foot
         assert "W Off" not in foot                                                 # the seldom wanted went first
-        await pilot.resize_terminal(180, 46)                                       # widened: all of them
+        await pilot.resize_terminal(190, 46)                                       # widened: all of them
         await settle(app, pilot)
         assert board.hint_text(main.SETUP_HINTS).plain in screen(app).splitlines()[-1]
         drawn = next(strip for strip in app.screen._compositor.render_strips() if "q Quit" in strip.text)
         lit = "".join(seg.text if seg.style and seg.style.bold and seg.style.color
                       and seg.style.color.get_truecolor().hex.lower() == board.KEY.lower() else " " for seg in drawn)
-        assert lit.split() == "t f a ↑↓ [ ] space x b w W r g p u s q".split()       # the keys, and only the keys
+        assert lit.split() == "t f a ↑↓ [ ] space x b w W r g k p u s q".split()     # the keys, and only the keys
 
 
 @drive
