@@ -443,7 +443,7 @@ def turned_away(data: dict, key: Signing, there: str = "") -> GrangeError:
     that rule asks: they are from outside, so cleaned, and held to a field's length."""
     data = clean(data)
     reason = data["refusal_reason"]
-    words = _text(data.get("error")) or f"it says {reason[:FIELD]}"
+    words = _text(data.get("error")) or f"it says {_text(reason) or 'nothing of why'}"
     theirs = data.get("key_serial_remembered")
     newer = isinstance(theirs, int) and theirs > key.key_serial
     super_user = "your group's super user"

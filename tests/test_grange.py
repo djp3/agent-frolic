@@ -391,6 +391,15 @@ def test_a_reason_that_speaks_of_a_key_is_the_granges_to_word_when_nothing_was_s
     assert (wrong.why, wrong.fix) == ("no entry for this key", "")
 
 
+@pytest.mark.parametrize("reason, why", [
+    ("barn_full\n2026-12-27 20:00:00 INFO a line of its own", "it says barn_full 2026-12-27 20:00:00 INFO a line of its own"),
+    ("x\r\n\t" * 999, "it says " + ("x " * 999)[:grange.FIELD]), (" \n ", "it says nothing of why"), ("", "it says nothing of why")])
+def test_a_code_that_is_not_known_is_said_on_one_line(serve, reason, why):
+    """It is written to the log file and drawn on one row, and it is from outside."""
+    bare = failure(Grange(serve(answering({"refusal_reason": reason}, 401)).port).read)
+    assert (bare.kind, bare.why) == ("refused", why) and why in bare.said and "\n" not in bare.said
+
+
 @pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.parametrize("body", [b"<html>401</html>", {"error": "no"}, {"refusal_reason": 7}, ["refusal_reason"]])
 def test_a_401_that_is_not_a_granges_is_trouble_as_any_refusal_is(serve, status, body):
