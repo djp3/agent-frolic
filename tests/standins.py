@@ -15,7 +15,7 @@ from textual.widgets import Input
 
 import main
 from githubapi import GitHubError, Hook, Identity, RepoInfo
-from grange import GrangeError, Lead, Reading, Reported
+from grange import GrangeError, Lead, Reading, Reported, called
 from pulls import PullRead, RepoPulls, parse_pull, stack
 
 TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
@@ -205,7 +205,7 @@ class FakeClipboard:
 
 
 class FakeGrange:
-    """The agent-grange on this Mac. It holds every question, as a grange with nothing new
+    """The agent-grange that is asked. It holds every question, as a grange with nothing new
     to say does, until a test hands it an answer: `FakeGrange.answers.put(...)` with a
     Reading, or with a GrangeError for a grange that is down, out of date or in trouble."""
     answers: "queue.Queue" = queue.Queue()
@@ -213,8 +213,9 @@ class FakeGrange:
     made: list["FakeGrange"] = []
     failing: Exception | None = None              # set, every question fails so, once the answers are used up
 
-    def __init__(self, port=7788):
-        self.port, self.closed = port, threading.Event()
+    def __init__(self, port=7788, host="127.0.0.1", signer=None):
+        self.port, self.host, self.signer, self.closed = port, host, signer, threading.Event()
+        self.called = called(host, port)
         FakeGrange.made.append(self)
 
     def read(self, after=None, wait=30):

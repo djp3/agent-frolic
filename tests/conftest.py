@@ -47,6 +47,7 @@ def isolated(tmp_path, monkeypatch):
     keychain.use(store)
     monkeypatch.setenv("AGENT_FROLIC_SETTINGS", str(tmp_path / "settings.json"))
     monkeypatch.setenv("AGENT_FROLIC_REPOS", str(tmp_path / "repos.json"))
+    monkeypatch.delenv("AGENT_FROLIC_GRANGE", raising=False)      # the one whoever runs the tests may have named
     yield store
     keychain.use(None)
 

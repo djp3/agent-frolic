@@ -6,8 +6,18 @@ packaged app, where the platform says (apppaths.py; AGENT_FROLIC_SETTINGS names 
 path). Add a setting by adding a field with a default; unknown or malformed keys in the file
 are ignored so an old file never breaks startup.
 
-Nothing secret belongs here. Tokens are in the system's store for them (keychain.py); the
-repos are in their own file (repos.py).
+Which grange the team's agents are read from is set here: its address and its port, 127.0.0.1:7788
+until another is given. One run can be given another without the file being touched, in the
+environment, in the words agent-farm and agent-grange-viz take for theirs:
+
+    AGENT_FROLIC_GRANGE=192.168.1.20          another address, the port as the file has it
+    AGENT_FROLIC_GRANGE=192.168.1.20:17981    another address and another port
+    AGENT_FROLIC_GRANGE=:17981                another port, the address as the file has it
+    AGENT_FROLIC_GRANGE=[fd7a::5]:7788        an IPv6 address is in brackets before a port
+
+Nothing secret belongs here. Tokens are in the system's store for them (keychain.py), and so is
+the passphrase of the key the calls to a grange are signed with: the name of that key's file is
+all this one has of it. The repos are in their own file (repos.py).
 """
 from __future__ import annotations
 
@@ -15,14 +25,17 @@ import json
 import logging
 import os
 from dataclasses import asdict, dataclass, fields
-from typing import ClassVar
+from typing import ClassVar, Mapping
 from pathlib import Path
 
+import address
 from apppaths import data_dir, write_json
 
 log = logging.getLogger("agent_frolic.settings")
 
 DEFAULT_PATH = data_dir() / "settings.json"
+GRANGE_ENV = "AGENT_FROLIC_GRANGE"  # names the grange to ask, for one run: an address, an address and a
+                                    # port, or a colon and a port (address.parse)
 
 
 @dataclass
@@ -33,10 +46,14 @@ class Settings:
                                     # One GitHub sends webhooks for, with nothing amiss, is read every
                                     # Frolic.SAFETY_POLLS times that (Frolic.period)
 
-    grange_port: int = 7788         # where the agent-grange on this computer listens: GRANGE_PORT in its .env.
-                                    # It is asked on 127.0.0.1 alone
+    grange_host: str = "127.0.0.1"  # where the agent-grange is: an IP address or a host's name. The
+                                    # one on this computer until another is named
+    grange_port: int = 7788         # and the port it listens on there: GRANGE_PORT in its .env
+    grange_key_file: str = ""       # the file of the read-only agent's private key the calls to it are
+                                    # signed with (signkey.py); "": none, and they go unsigned
 
     POLL_MOST: ClassVar[int] = 24 * 60
+    KEY_FILE_MOST: ClassVar[int] = 1024     # characters of a key file's name that are kept
 
     @classmethod
     def path(cls) -> Path:
@@ -62,11 +79,40 @@ class Settings:
         if kept != s.poll_minutes:                           # allowance gone in minutes
             log.warning("poll_minutes %d in %s is out of range; using %d", s.poll_minutes, p, kept)
             s.poll_minutes = kept
-        if not 1 <= s.grange_port <= 65535:
-            usual = cls().grange_port
-            log.warning("grange_port %d in %s is not a port; using %d", s.grange_port, p, usual)
-            s.grange_port = usual
+        usual = cls()
+        if address.port_of(s.grange_port) is None:
+            log.warning("grange_port %d in %s is not a port; using %d", s.grange_port, p, usual.grange_port)
+            s.grange_port = usual.grange_port
+        host = address.host_of(s.grange_host)                # as it is kept: a name in lower case
+        if host is None:                                     # what it holds is not written out: it may be anything
+            log.warning("grange_host in %s is not %s; using %s", p, address.ADDRESS_WORDS, usual.grange_host)
+        s.grange_host = host or usual.grange_host
+        s.grange_key_file = key_file_of(s.grange_key_file) or ""
         return s
 
-    def save(self) -> None:
-        write_json(self.path(), asdict(self))
+    def save(self) -> bool:
+        """Write them to the file. False when it could not be written: the log says why, and the
+        file is as it was."""
+        return write_json(self.path(), asdict(self))
+
+
+def key_file_of(text: str) -> str | None:
+    """The name of a key file as it is kept: what was typed, without the space around it. None
+    for what is no name of a file: too long, or with a character in it that is not seen. ""
+    names none."""
+    name = text.strip()
+    return None if len(name) > Settings.KEY_FILE_MOST or any(ord(c) < 32 or ord(c) == 127 for c in name) else name
+
+
+def grange_named(environ: Mapping[str, str] | None = None) -> tuple[str | None, int | None]:
+    """(address, port) as AGENT_FROLIC_GRANGE names them, each None where it names none. Both
+    are None when it is not set, and when what it holds names no grange: the log says so, and
+    nothing is taken from half of it."""
+    text = (os.environ if environ is None else environ).get(GRANGE_ENV, "").strip()
+    if not text:
+        return None, None
+    try:
+        return address.parse(text)
+    except ValueError as why:                                # what it holds is not written out either
+        log.warning("%s does not name a grange (%s); using the settings", GRANGE_ENV, why)
+        return None, None

@@ -11,6 +11,8 @@ import desktop
 class MacDesktop(desktop.Desktop):
     computer = "Mac"
     secret_store = "Keychain"
+    network_note = ("macOS may be keeping agent-frolic off your network: System Settings ▸ Privacy & Security ▸ "
+                    "Local Network")
     token_command = "gh auth token | pbcopy"
     token_command_does = "copies the token"
 
