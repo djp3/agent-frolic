@@ -280,6 +280,24 @@ async def test_a_key_that_can_put_agents_on_a_board_is_turned_away(isolated, tmp
 
 
 @drive
+async def test_why_a_key_is_refused_is_read_whole_in_the_log_after_other_refusals(isolated, tmp_path):
+    """The key's own line is cut to one row, so the log is where the reason is read."""
+    lead = a_folder(tmp_path, an_entry(kind="lead_agent", agent="mira-web"))
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        for made, phrase in enumerate((PASSPHRASE, PASSPHRASE, PASSPHRASE, "not it"), 2):
+            await ask_for(app, pilot, key=str(lead), passphrase=phrase)
+            await until(pilot, lambda: len(FakeGrange.made) == made)
+        app.setup.draw()                                         # as the clock does each second
+        await pilot.pause()
+        said = " ".join(screen(app).split("p shows the pull requests")[1].split())
+        assert "that is not its passphrase" in said
+
+
+@drive
 async def test_a_key_the_store_did_not_take_stays_open_when_only_the_address_changes(isolated, tmp_path, monkeypatch):
     path = a_folder(tmp_path, an_entry())
     a_board()

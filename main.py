@@ -89,6 +89,7 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
+from textual.content import Content
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Input, Static
 
@@ -2488,12 +2489,21 @@ class Frolic(App):
             out.append(does, style=MUTED)
 
     def log_text(self) -> Text:
+        """The newest messages, as many as there is room for under the heading. A message can
+        take several rows, so it is their rows that are counted, from the newest back: what was
+        said last is always in sight."""
         out = Text("log", style=f"bold {INK}")
-        out.append("   p shows the pull requests\n", style=MUTED)
-        room = max(1, self.setup.query_one("#lower", VerticalScroll).size.height - 1)
-        for at, said, style in list(self.lines)[-room:]:
-            out.append(time.strftime("  %H:%M:%S  ", time.localtime(at)), style=MUTED)
-            out.append(said + "\n", style=style)
+        out.append("   p shows the pull requests", style=MUTED)
+        lower = self.setup.query_one("#lower", VerticalScroll).size
+        room, shown = lower.height - 1, []
+        for at, said, style in reversed(self.lines):
+            when = time.strftime("  %H:%M:%S  ", time.localtime(at))
+            room -= len(Content(when + said).wrap(max(1, lower.width)))
+            if room < 0 and shown:                # the newest is shown even where it does not fit
+                break
+            shown.append((when, said, style))
+        for when, said, style in reversed(shown):
+            out.append("\n" + when, style=MUTED).append(said, style=style)
         return out
 
     def pulls_text(self) -> Text:

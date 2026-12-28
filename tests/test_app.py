@@ -1338,15 +1338,14 @@ async def test_pull_requests_are_read_at_start_for_the_shown_repositories_and_li
 @drive
 async def test_the_arrows_pick_a_repository_however_long_the_log_is(isolated, first):
     """The log's pane held the keys from the moment the setup opened, or once it was clicked
-    or tabbed to. A log that fills its pane is a row taller than it, so from then on the
-    arrows scrolled that one row and picked nothing."""
+    or tabbed to. A log that is taller than its pane then took the arrows for scrolling, and
+    they picked nothing."""
     three_repos()
     app = main.Frolic()
     async with app.run_test(size=(140, 40)) as pilot:
         await settle(app, pilot)
         await to_setup(app, pilot)
-        for n in range(60):
-            app.say(f"line {n}")
+        app.say("a message that is taller than the pane on its own " * 60)
         app.setup.draw()
         await pilot.pause()
         assert app.setup.query_one("#lower").max_scroll_y > 0      # there is something an arrow could scroll
@@ -1359,6 +1358,43 @@ async def test_the_arrows_pick_a_repository_however_long_the_log_is(isolated, fi
         await pilot.press("up", "end", "pagedown")                 # these two are for the pull requests alone
         assert app.selected().name == "Acme/ledger-api"
         assert app.setup.focused is None and app.setup.query_one("#lower").scroll_y == 0
+
+
+@pytest.mark.parametrize("rows", [1, 3])
+@drive
+async def test_the_log_shows_its_newest_messages_whole_however_many_rows_each_takes(isolated, rows):
+    """The messages were counted as one row each, so where they take more the newest ones were
+    below the end of the pane, and no key scrolls the log."""
+    three_repos()
+    app = main.Frolic()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        lower = app.setup.query_one("#lower")
+        for n in range(60):
+            app.say(f"message {n} starts" + " and goes on" * (15 if rows == 3 else 0) + f" and {n} ends")
+        app.setup.draw()
+        await pilot.pause()
+        shown = screen(app)
+        fit = (lower.size.height - 1) // rows                      # under the heading
+        assert fit >= 3 and app.setup.query_one("#log").size.height == 1 + fit * rows
+        assert all(f"message {n} starts" in shown and f"and {n} ends" in shown for n in range(60 - fit, 60))
+        assert f"message {59 - fit} starts" not in shown and "p shows the pull requests" in shown
+        assert lower.max_scroll_y == 0
+
+
+@drive
+async def test_a_message_taller_than_the_logs_pane_is_shown_from_its_start(isolated):
+    three_repos()
+    app = main.Frolic()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        app.say("the one before")
+        app.say("the newest starts here " + "and goes on " * 300)
+        app.setup.draw()
+        await pilot.pause()
+        assert "the newest starts here" in screen(app) and "the one before" not in screen(app)
 
 
 @drive
