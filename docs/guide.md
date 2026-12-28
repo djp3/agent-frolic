@@ -335,7 +335,8 @@ agent of yours that you do not know, it came from one of those.
 
 In every one of these cases but the first the board says so at the end of the ticker's line, for
 as long as it lasts: without their agents, pull requests that agents are at work on look as if
-nobody were on them.
+nobody were on them. Where you have named no grange and no key, what does not speak TLS may be some
+other program, so there the board only asks, in fainter ink, whether it is an older grange.
 
 Part 4 also counts the agents reported, how many of them are on the pull requests shown and
 how many have no open pull request, and lists the ones that are not shown though their names
