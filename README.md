@@ -66,12 +66,13 @@ Linux, whether a window that is only covered counts as out of sight is up to the
 
 ### Your token in your Keychain. Your work on your computer.
 
-The GitHub token, and the two secrets webhooks need, are kept in the macOS Keychain (on Linux,
+The GitHub token, the two secrets webhooks need and the passphrase of your
+[agent-grange key](#the-key-agent-frolic-signs-with) are kept in the macOS Keychain (on Linux,
 in your keyring) and nowhere else: never in a file, a log or an error message. The app talks to
-GitHub, to ngrok if you turn webhooks on, and to the agent-grange on this computer if one is
-running (at `127.0.0.1` only), and on the Mac it checks for an update once a day. It reads your
-pull requests and never changes one. The only thing it writes on GitHub is its own webhook, on
-the repositories you ask it to.
+GitHub, to ngrok if you turn webhooks on, and to one agent-grange: the one on this computer,
+unless you [name another](#a-grange-on-another-computer). On the Mac it also checks for an update
+once a day. It reads your pull requests and never changes one. The only thing it writes on GitHub
+is its own webhook, on the repositories you ask it to.
 
 ## Install
 
@@ -140,12 +141,14 @@ not administer cannot have one, and are read every five minutes instead. The app
 that the tunnel still leads back to it; while it does not, every repository is read every five
 minutes.
 
-**4. Agents.** There is nothing to set here. It says whether an
-[agent-grange](https://github.com/djp3/agent-grange) answers on this computer, how many lead agents
-speak for your team's agents and which of them state yours, how many agents it reports, and how
-many of those are on the pull requests on your board. It also says when the grange is out of
-date, with the command that updates it. Without a grange the board is of people and teams alone:
-see [below](#made-to-work-with-agent-farm-and-agent-grange).
+**4. Agents.** They come from an [agent-grange](https://github.com/djp3/agent-grange). Press `g`
+to name the key file your calls to it are signed with, which a grange of release 1.3.0 or later
+asks for, and its address if it is not on this computer: see [the
+key](#the-key-agent-frolic-signs-with) and [a grange on another
+computer](#a-grange-on-another-computer). This part says whether the grange answers, how many lead
+agents speak for your team's agents and which of them state yours, how many agents it reports, and
+how many of those are on the pull requests on your board. When the grange is out of date or turns
+the app away, it says why and what to do. Without a grange the board is of people and teams alone.
 
 | key | on the setup screen |
 |-----|---------------------|
@@ -157,6 +160,7 @@ see [below](#made-to-work-with-agent-farm-and-agent-grange).
 | b | set its long-lived branches |
 | w / W | set up webhooks / turn them off |
 | r | register the webhooks again |
+| g | name the agent-grange to read, and the key your calls to it are signed with |
 | p | switch between the log and a plain list of the pull requests |
 | page up / page down, home / end | scroll that list, while it is shown |
 | u | read GitHub now |
@@ -228,14 +232,58 @@ An agent is tied to its pull request by the name of its session: `<owner>-<repo>
 so `acme-web-pr-98` for pull request 98 of `acme/web`. You need not work it out: `c` copies the
 name for the selected pull request, and `C` copies it as Claude Code's `/rename` command.
 
-There is nothing to set up in agent-frolic. It asks the agent-grange on this computer (release
-1.2.0 or later), and when one answers, the agents appear. The setting up is in the other two:
+agent-frolic asks the agent-grange on this computer (release 1.2.0 or later), and when one
+answers, the agents appear. From release 1.3.0 a grange answers signed calls only, so agent-frolic
+needs [a key](#the-key-agent-frolic-signs-with). The rest of the setting up is in the other two:
 [agent-grange](https://github.com/djp3/agent-grange#where-to-go) has to be running on each
 computer, and [agent-farm](https://github.com/djp3/agent-farm#settings)'s reporting is off until
-you turn it on, and needs a key from your group's super user.
+you turn it on, and needs a key of its own.
 
 [The guide](docs/guide.md#agents) has the rest: the other marks, agents that have no pull request
 yet, their numbers, and what to do when one is not shown.
+
+### The key agent-frolic signs with
+
+agent-frolic signs its calls as a **read-only agent**: a name your group's super user makes a key
+for, which a grange lets read and never write.
+
+1. The super user makes the key, in agent-grange: `make new-key ID=<name> READ_ONLY=1` (with the
+   super user's own key file, as agent-grange says). Two files come of it, `<name>-private.pem`
+   and `<name>-entry-<serial>.json`. You get both, and the key's passphrase. Keep the two files in
+   one folder.
+2. On the setup screen press `g`, and give the path of the `-private.pem` file and its passphrase.
+   agent-frolic finds the entry file beside it, which says whose key it is.
+3. Part 4 then says who your calls are signed as, and whether the grange answers.
+
+You type the passphrase once. It is kept in your Keychain (on Linux, your keyring), and in no file.
+
+Only a read-only agent's key is taken. A lead agent's key, which can put agents on a board, is
+turned away, and so is a key with no entry file beside it, which is what a super user's key is.
+
+### A grange on another computer
+
+If no grange runs on your computer, agent-frolic can read one on another. Press `g` on the setup
+screen and give its address: `192.168.1.20`, `192.168.1.20:17981` or `grange.local`, say (the port
+is 7788 when you give none). To go back to the one on this computer, empty the field.
+
+**A grange's answers are not encrypted.** Whoever can see them on their way can read what your
+team's agents are at work on. There are two ways to reach one:
+
+- **Through SSH**, which hides what passes. While this runs, the grange is at `127.0.0.1:17788`:
+
+  ```sh
+  ssh -N -L 17788:127.0.0.1:7788 you@the-other-computer
+  ```
+
+- **At its own address**, over a network you trust. A grange opens its port to its own computer
+  only, until `GRANGE_PUBLISH_ADDRESS` in its `.env` says otherwise (agent-grange 1.4.0 or later).
+
+On the Mac, macOS asks whether agent-frolic may reach your local network the first time it tries.
+If you said no, the setup says there is no way there: the switch is in **System Settings ▸ Privacy
+& Security ▸ Local Network**. A grange on this Mac, or at the end of an SSH tunnel, needs no leave.
+
+To name another grange for one run only, start the app with `AGENT_FROLIC_GRANGE` set to an
+address, a port (`:17981`) or both. Your settings stay as they are.
 
 ## Files and logs
 
@@ -244,7 +292,7 @@ yet, their numbers, and what to do when one is not shown.
 | settings | `~/Library/Application Support/agent-frolic/settings.json` |
 | your list of repositories | `~/Library/Application Support/agent-frolic/repos.json` |
 | log | `~/Library/Logs/agent-frolic/agent-frolic.log` |
-| GitHub token, webhook secret, ngrok authtoken | the macOS Keychain, under `agent-frolic` |
+| GitHub token, webhook secret, ngrok authtoken, the passphrase of your agent-grange key | the macOS Keychain, under `agent-frolic` |
 
 On Linux the first two are in `~/.config/agent-frolic` and the log in
 `~/.local/state/agent-frolic` (or where `XDG_CONFIG_HOME` and `XDG_STATE_HOME` say), and the
@@ -275,7 +323,8 @@ The app asks GitHub for the open pull requests of each shown repository with one
 start, when that repository's timer runs out, when you press `u`, and when a webhook says
 something changed there. The webhook receiver listens on 127.0.0.1 only; deliveries reach it
 through the ngrok tunnel and are accepted only with GitHub's signature. The team's agents are
-read from the agent-grange on this computer, which keeps a question waiting until it has news.
+read from the agent-grange, which keeps a question waiting until it has news. Each question is
+signed with your read-only key, if you have named one.
 Everything on the board is worked out from what was read; the board itself never talks to
 GitHub or to the grange.
 
