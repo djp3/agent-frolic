@@ -1429,7 +1429,7 @@ async def test_a_request_to_a_team_the_viewer_is_on_is_drawn_as_theirs_and_the_t
 
 
 @drive
-async def test_teams_that_arrive_after_the_board_is_drawn_build_the_picture_again_and_settle_without_a_wash(isolated):
+async def test_teams_that_arrive_after_the_board_is_drawn_build_the_picture_again_and_settle_without_a_wash(isolated, monkeypatch):
     """Until the viewer's teams are known a team's request is nobody's: no dot, in neither
     count, no card, no mark where it needs effort, not a stop of n. Then it settles."""
     a_team_board()
@@ -1475,6 +1475,9 @@ async def test_teams_that_arrive_after_the_board_is_drawn_build_the_picture_agai
         assert [m for m, _, _ in marks(app.board.top_line())] == ["●1", "○2"]
         assert not app.flashes and app.news is None                                       # no row washed, no line said
         assert app.board.entered == entered and app.board.card_flash == washed            # nor a card, nor an entry
+        now = time.time()                                                                 # held: a new minute builds it too
+        monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: now, monotonic=time.monotonic))
+        app.draw()
         same = app.board.pic
         app.draw()
         assert app.board.pic is same                                                      # and then it stands
