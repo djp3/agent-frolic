@@ -289,16 +289,19 @@ end of the ticker's line says an agent is not shown, and the setup says which tw
 its name fits. The same goes for an agent on no pull request whose name fits two such
 repositories.
 
-Nothing needs setting up in agent-frolic. It asks the agent-grange on this computer (at
-`127.0.0.1`, and nowhere else), and when one answers, the agents appear. The grange holds each
-question until something changes, so an agent that starts or stops shows within moments.
+agent-frolic asks one agent-grange: the one on this computer, unless you [name
+another](../README.md#a-grange-on-another-computer). From release 1.3.0 a grange answers only calls
+that are signed, with [a key your group's super user
+makes](../README.md#the-key-agent-frolic-signs-with). When one answers, the agents appear. The grange
+holds each question until something changes, so an agent that starts or stops shows within moments.
 
 What the grange holds is a list of agents from each lead agent: the program that speaks for the
 agents on one computer and signs what it says of them. A lead agent that stops (its computer
 is closed, say) is not marked: its agents stay as it last said until its list runs out, which
 is a time the lead agent sets, and then they leave the board.
 
-A grange may carry several groups. A lead agent that speaks in more than one of them, under
+A grange may carry several groups. From release 1.3.0 it answers with the agents of one: the group
+your key is for. An older one answers with them all. There, a lead agent that speaks in more than one of them, under
 the same name and with the same key, has each of its agents on the board once. Under another
 name or with another key it is taken for another lead agent, and its agents are drawn again:
 each group gives out its own names, so a name alone does not say that two are one.
@@ -308,16 +311,24 @@ which lead agents state agents of yours, with the groups each speaks in when the
 one group. The grange does not check whose an agent is said to be, so if the board shows an
 agent of yours that you do not know, it came from one of those.
 
-- **No grange on this computer**: the board shows people and teams, from GitHub's records alone.
+- **No grange on this computer**, and no other named: the board shows people and teams, from
+  GitHub's records alone.
+- **A grange you named that cannot be reached** shows no agents. The setup says what the network
+  said of it.
+- **A grange that turns agent-frolic away** answers, but not to this key, or to none. The setup says
+  why and what puts it right: no key is named, its passphrase is missing, it was removed or
+  replaced, it is for a group the grange does not carry, or the two computers' clocks are more than
+  a minute apart. A grange that has just started may not have heard of your key yet: that passes by
+  itself.
 - **A grange that stops answering**: what it last reported stays for a minute, and is then
   taken off the board.
 - **A grange that is out of date** shows no agents until it is updated: one that says so itself,
   and one from before release 1.2.0, whose answers this version does not read. The setup shows
   the command to run in the grange's folder (`make update`).
 
-In either of the last two cases the board says so at the end of the ticker's line, for as long
-as it lasts: without their agents, pull requests that agents are at work on look as if nobody
-were on them.
+In every one of these cases but the first the board says so at the end of the ticker's line, for
+as long as it lasts: without their agents, pull requests that agents are at work on look as if
+nobody were on them.
 
 Part 4 also counts the agents reported, how many of them are on the pull requests shown and
 how many have no open pull request, and lists the ones that are not shown though their names
@@ -331,5 +342,7 @@ The settings file is where [the README](../README.md#files-and-logs) says.
 change it, from 1 to 1440. A repository with a webhook that can be relied on is read every six
 times that.
 
-`grange_port` is the port the agent-grange on this computer listens on: 7788 unless you change it,
-to match `GRANGE_PORT` in the grange's `.env`.
+`grange_host` and `grange_port` are where the agent-grange is: `127.0.0.1` and 7788 unless you
+change them. The port is `GRANGE_PORT` in the grange's `.env`. `grange_key_file` is the file of the
+key the calls to it are signed with. `g` on the setup screen sets all three, and `AGENT_FROLIC_GRANGE`
+in the environment names another address, port or both for one run.

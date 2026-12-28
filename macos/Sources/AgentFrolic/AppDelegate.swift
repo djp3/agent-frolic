@@ -271,6 +271,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let v = version {
             env.append("AGENT_FROLIC_VERSION=\(v)")
         }
+        // The grange to ask in this run (settings.py), for a copy of the app started with one named.
+        // The board reads it as it reads a typed one: an address and a port, or nothing.
+        if let grange = ProcessInfo.processInfo.environment["AGENT_FROLIC_GRANGE"] {
+            env.append("AGENT_FROLIC_GRANGE=\(grange)")
+        }
         return env
     }
 

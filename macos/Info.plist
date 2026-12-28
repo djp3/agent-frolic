@@ -30,6 +30,8 @@
 	<string>Copyright © 2026 Don Patterson. Free software under the GNU General Public License, version 3 or later.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>agent-frolic reads your team's agents from the agent-grange at the address you give it. Allow this when that grange is on another computer on your network. A grange on this Mac is read without it.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>

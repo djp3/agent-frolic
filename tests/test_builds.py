@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-LINUX_ONLY = {"cffi", "cryptography", "jeepney", "pycparser", "secretstorage"}
+LINUX_ONLY = {"jeepney", "secretstorage"}
+BOTH_WAYS = {"cffi", "cryptography", "pycparser"}      # what signs the calls to a grange, which secretstorage needs too
 
 
 def locked(name: str) -> dict[str, str]:
@@ -28,7 +29,8 @@ def test_what_only_linux_needs_has_a_lock_of_its_own():
     would have put them in the Mac app: it follows keyring's Linux backend to them."""
     shared, linux = locked("requirements.lock"), locked("requirements-linux.lock")
     assert len(shared) > 20 and not LINUX_ONLY & set(shared)
-    assert set(linux) == LINUX_ONLY
+    assert set(linux) == LINUX_ONLY | BOTH_WAYS
+    assert {name: linux[name] for name in BOTH_WAYS} == {name: shared[name] for name in BOTH_WAYS}   # or pip refuses
     venv = (ROOT / "scripts" / "locked_venv.sh").read_text()
     assert '[ "$(uname -s)" != Linux ] || LOCKS+=(-r requirements-linux.lock)' in venv
 

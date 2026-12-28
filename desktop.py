@@ -34,6 +34,7 @@ class Desktop(ABC):
     computer: str = ""          # what to call it: "this Mac", "your Mac", "the Mac was asleep"
     secret_store: str = ""      # what to call the place secrets are kept in: "kept in your Keychain"
     secret_store_note: str = "" # a line for the dialogs that ask for a secret, when that place needs one
+    network_note: str = ""      # what to look at when the system may be keeping the app off the network
     token_command: str = ""     # what a user can run for the token GitHub's command line signs in with,
     token_command_does: str = ""    # and what that does: "copies the token"
 

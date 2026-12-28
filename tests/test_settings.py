@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Settings load tolerantly and save where they are told to."""
 import json
+import logging
 import os
 
+import pytest
+
 from repos import RepoStore
-from settings import Settings
+from settings import Settings, grange_named, key_file_of
 
 
 def test_settings_path_uses_its_environment_override(tmp_path, monkeypatch):
@@ -38,6 +41,53 @@ def test_the_poll_stays_between_a_minute_and_a_day(tmp_path):
     for written, kept in ((0, 1), (-5, 1), (1, 1), (30, 30), (100_000, 24 * 60)):
         (tmp_path / "settings.json").write_text(json.dumps({"poll_minutes": written}))
         assert Settings.load().poll_minutes == kept, written
+
+
+def test_the_grange_is_the_one_on_this_computer_until_another_is_named():
+    s = Settings.load()
+    assert (s.grange_host, s.grange_port, s.grange_key_file) == ("127.0.0.1", 7788, "")
+    there = Settings(grange_host="fd7a::5", grange_port=17981, grange_key_file="~/keys/mira-frolic-private.pem")
+    assert there.save() and Settings.load() == there
+
+
+@pytest.mark.parametrize("written, kept", [
+    ({"grange_host": "Grange.Local."}, ("grange.local", 7788, "")),
+    ({"grange_host": "[fd7a::5]"}, ("fd7a::5", 7788, "")),
+    ({"grange_host": "192.168.1", "grange_port": 7790}, ("127.0.0.1", 7790, "")),
+    ({"grange_host": "a host\nand more"}, ("127.0.0.1", 7788, "")),
+    ({"grange_host": ""}, ("127.0.0.1", 7788, "")),
+    ({"grange_host": 7, "grange_port": 0}, ("127.0.0.1", 7788, "")),
+    ({"grange_port": 65536}, ("127.0.0.1", 7788, "")),
+    ({"grange_key_file": "  ~/k.pem "}, ("127.0.0.1", 7788, "~/k.pem")),
+    ({"grange_key_file": "k\0.pem"}, ("127.0.0.1", 7788, "")),
+    ({"grange_key_file": ["k.pem"]}, ("127.0.0.1", 7788, ""))])
+def test_what_names_no_grange_in_the_file_is_passed_over(tmp_path, written, kept):
+    (tmp_path / "settings.json").write_text(json.dumps(written))
+    s = Settings.load()
+    assert (s.grange_host, s.grange_port, s.grange_key_file) == kept
+
+
+def test_a_key_files_name_is_one_line_and_not_without_end():
+    assert key_file_of(" ~/a key/mira-frolic-private.pem\n") == "~/a key/mira-frolic-private.pem"
+    assert key_file_of("") == key_file_of("   ") == "" and key_file_of("k" * Settings.KEY_FILE_MOST)
+    for wrong in ("k" * (Settings.KEY_FILE_MOST + 1), "k\0.pem", "k\n.pem", "k\x7f.pem"):
+        assert key_file_of(wrong) is None
+
+
+@pytest.mark.parametrize("text, named", [
+    ("", (None, None)), ("  ", (None, None)), ("192.168.1.20", ("192.168.1.20", None)),
+    ("192.168.1.20:17981", ("192.168.1.20", 17981)), (":17981", (None, 17981)), ("[fd7a::5]:7788", ("fd7a::5", 7788)),
+    ("grange.local", ("grange.local", None))])
+def test_the_environment_names_a_grange_for_one_run(text, named):
+    assert grange_named({"AGENT_FROLIC_GRANGE": text}) == named and grange_named({}) == (None, None)
+
+
+@pytest.mark.parametrize("text", ["192.168.1", "grange:", "grange:0", "http://grange:7788", "a b", "grange:7788:1"])
+def test_an_environment_that_names_no_grange_is_passed_over_and_the_log_does_not_repeat_it(caplog, text):
+    with caplog.at_level(logging.WARNING):
+        assert grange_named({"AGENT_FROLIC_GRANGE": text}) == (None, None)
+    said, = caplog.messages
+    assert "AGENT_FROLIC_GRANGE does not name a grange" in said and text not in said
 
 
 def test_a_broken_file_gives_defaults(tmp_path):
