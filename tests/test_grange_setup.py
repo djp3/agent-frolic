@@ -400,6 +400,83 @@ async def test_a_key_opened_for_a_grange_that_is_no_longer_named_starts_nothing(
         assert places() == [("192.168.1.20", 7788)] and app.signer.status.state == "none"
 
 
+def passphrases(store) -> set[str]:
+    return {name for _, name in store.items if name.startswith(keychain.GRANGE_KEY)}
+
+
+@drive
+async def test_a_passphrase_is_forgotten_when_the_key_field_is_emptied_and_only_then(isolated, tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir(), second.mkdir()
+    first, second = a_folder(first, an_entry()), a_folder(second, an_entry())
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=str(first), passphrase=PASSPHRASE)
+        await ask_for(app, pilot, key=str(second), passphrase=PASSPHRASE)
+        await ask_for(app, pilot, place="192.168.1.20")
+        both = {signing.secret_name(first), signing.secret_name(second)}
+        assert passphrases(isolated) == both                      # another key, or another address: nothing is lost
+        await ask_for(app, pilot, key=str(first))
+        assert app.signer.status.state == "ready"                 # gone back to without its passphrase being typed
+        await ask_for(app, pilot, key="")
+        assert passphrases(isolated) == {signing.secret_name(second)} and app.signer.status.state == "none"
+        assert ("agent-frolic", keychain.GITHUB_TOKEN) in isolated.items
+        said = "the Keychain keeps no passphrase for mira-reader-private.pem any more"
+        assert [line for _, line, _ in app.lines].count(said) == 1
+        await ask_for(app, pilot, place="192.168.1.21")           # no key was named, and none is: nothing to forget
+        assert [line for _, line, _ in app.lines].count(said) == 1
+
+
+@drive
+async def test_a_passphrase_the_store_does_not_let_go_of_is_said(isolated, tmp_path, monkeypatch):
+    path = a_folder(tmp_path, an_entry())
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=str(path), passphrase=PASSPHRASE)
+        monkeypatch.setattr(isolated, "delete_password", lambda *a: 1 / 0)
+        await ask_for(app, pilot, key="")
+        assert app.signer.status.state == "none" and passphrases(isolated)
+        said = [(line, style) for _, line, style in app.lines if "could not forget the passphrase" in line]
+        assert len(said) == 1 and "mira-reader-private.pem: the Keychain did not delete" in said[0][0]
+        assert said[0][1] == main.INK and "could not forget the passphrase" in screen(app)
+
+
+@drive
+async def test_a_passphrase_that_is_kept_after_the_key_field_was_emptied_is_forgotten_too(isolated, tmp_path, monkeypatch):
+    """The key may still be opening then, and what opens it keeps its passphrase at the end."""
+    path, go = a_folder(tmp_path, an_entry()), threading.Event()
+    real = signing.Signer.open
+    monkeypatch.setattr(signing.Signer, "open", lambda self, passphrase="": (go.wait(10), real(self, passphrase))[1])
+    a_board()
+    app = main.Frolic()
+
+    async def name(key, passphrase):                              # ask_for waits for the workers, and one is held here
+        await pilot.press("g")
+        await pilot.pause()
+        for field, value in (("place", ""), ("key", key), ("passphrase", passphrase)):
+            box = app.screen.query_one(f"#{field}", Input)
+            box.focus()
+            box.value = value
+            await pilot.press("enter")
+
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await name(str(path), PASSPHRASE)
+        await name("", "")
+        await until(pilot, lambda: any("keeps no passphrase" in line for _, line, _ in app.lines))
+        assert not passphrases(isolated)
+        go.set()
+        await settle(app, pilot)
+        assert not passphrases(isolated) and app.signer.status.state == "none"
+
+
 # ---- what is amiss -------------------------------------------------------------------------
 
 @drive

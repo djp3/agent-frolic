@@ -108,7 +108,7 @@ from pulls import (PullRead, PullRequest, RepoPulls, fetch_pull, fetch_pulls, is
                    team_slug, with_pulls)
 from repos import Repo, RepoStore, parse
 from settings import GRANGE_ENV, Settings, grange_named, key_file_of
-from signing import Signer, key_path, key_whole
+from signing import Signer, key_path, key_whole, secret_name
 from theme import (AXIS, CRIT, DIVIDER, GOOD, INK, INK2, MUTED, PLANE, RAISED, SURFACE,
                    WAITING, WARN)
 from tunnel import Tunnel, TunnelError, clean_domain, hook_url, wait_reachable
@@ -724,7 +724,28 @@ class Frolic(App):
         secrets, which may be asking the user. The grange is asked whatever comes of it: one
         from before release 1.3.0 answers a call that is not signed, and a later one says why not."""
         signer.open(passphrase)
+        if passphrase and run != self.grange_run:       # it may have been kept after forget_key looked
+            self.forget_passphrase(signer.key_file)
         self.later(self.key_opened, run)
+
+    @work(thread=True, group="grange")
+    def forget_key(self, key_file: str) -> None:
+        """The key field was emptied: the passphrase of the key it named leaves the store, which may
+        be asking the user."""
+        self.forget_passphrase(key_file)
+
+    def forget_passphrase(self, key_file: str) -> None:
+        """Take a key file's passphrase out of the store, from a worker. Not while a key is named:
+        then the one before is kept too, so that it can be gone back to (signing.secret_name)."""
+        if self.settings.grange_key_file:
+            return
+        path = key_path(key_file)
+        try:
+            keychain.forget(secret_name(path))
+        except keychain.KeychainError as e:
+            self.later(self.tell, f"could not forget the passphrase of {path.name}: {e}", INK)
+        else:
+            self.later(self.tell, f"the {keychain.store_name()} keeps no passphrase for {path.name} any more")
 
     def key_opened(self, run: int) -> None:
         if run != self.grange_run:                # another grange or key was named while this one was opened
@@ -790,13 +811,15 @@ class Frolic(App):
             if values is None:
                 return
             settings.grange_host, settings.grange_port = self.grange_at = place_of(values["place"])
-            settings.grange_key_file = key_in(values["key"]) or ""
+            named, settings.grange_key_file = settings.grange_key_file, key_in(values["key"]) or ""
             self.grange_env = (None, None)        # what is typed is the newest word, for this run too
             if not settings.save():
                 self.say("the grange was not saved: the settings file could not be written, and the log says why", INK)
             self.say(f"asking the {called(*self.grange_at)}")
             if self.ask_grange:
                 self.start_grange(values["passphrase"])
+            if named and not settings.grange_key_file:
+                self.forget_key(named)
             self.draw()
 
         kept = f" (leave empty to use the one in your {keychain.store_name()})" if self.signer.status.kept else ""
