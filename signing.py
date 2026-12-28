@@ -17,7 +17,8 @@ no file of the app's, and it is never logged.
 `open` reads files, and may wait on that store, which may be asking the user: it is never called
 on the thread that draws. `headers` only signs, and may be called from any thread.
 
-agent-grange-viz has the same (its signing.py); what differs is the store.
+agent-grange-viz has the same (its signing.py); what differs is the store, and what is done when
+the store does not give up a passphrase again.
 """
 from __future__ import annotations
 
@@ -75,11 +76,15 @@ def secret_name(path: Path) -> str:
 
 
 class Signer:
-    """The key in one file, or in none (""). Another file is another Signer's."""
+    """The key in one file, or in none (""). Another file is another Signer's. `before` is the
+    Signer this one takes over from: where it has the same file open, its key is not given up
+    because the store does not say the passphrase a second time."""
 
-    def __init__(self, key_file: str = "", wall: Callable[[], float] = time.time) -> None:
+    def __init__(self, key_file: str = "", wall: Callable[[], float] = time.time,
+                 before: Signer | None = None) -> None:
         self.key_file = key_file.strip()
         self._wall = wall
+        self._before = before if before is not None and before.key_file == self.key_file != "" else None
         self._lock = threading.Lock()
         self._key: signkey.Key | None = None
         self._status = Signing("unopened" if self.key_file else "none", key_file=self.key_file)
@@ -93,16 +98,24 @@ class Signer:
         entry = key.entry if key is not None else None
         whose = (entry.agent, entry.group, entry.key_serial) if entry is not None else ("", "", 0)
         with self._lock:
-            self._key = key if state == "ready" else None
+            self._key, self._before = key if state == "ready" else None, None
             self._status = Signing(state, words, self.key_file, *whose, kept)
             return self._status
+
+    def _opened(self) -> tuple[signkey.Key, bool] | None:
+        """The key where the file is open already, here or in the Signer before this one, and
+        whether its passphrase is in the store."""
+        with self._lock:
+            key, kept, before = self._key, self._status.kept, self._before
+        return (key, kept) if key is not None else before._opened() if before is not None else None
 
     def open(self, passphrase: str = "") -> Signing:
         """Open the key file, and say what came of it. With a passphrase, it is the one just
         typed: when it opens a key that can be used, it is kept in the system's store. With
         none, the file is tried as it is, and if it wants one the store is asked for the one
-        it keeps. A key that opens is still turned away when it is not a read-only agent's
-        (signkey.misfit), and its passphrase is then not kept. Never raises."""
+        it keeps; where the store gives none, a key that is open already stays in use. A key
+        that opens is still turned away when it is not a read-only agent's (signkey.misfit),
+        and its passphrase is then not kept. Never raises."""
         if not self.key_file:
             return self._is("none")
         path, store = key_path(self.key_file), keychain.store_name()
@@ -112,12 +125,17 @@ class Signer:
         except signkey.KeyProblem as problem:
             if passphrase or problem.kind != "locked":
                 return self._is("locked" if problem.kind in ASKING else "problem", str(problem))
+            held, words = None, "it needs its passphrase"
             try:
                 held = keychain.get(secret_name(path))
             except keychain.KeychainError:              # locked, or the user turned its dialog away
-                return self._is("locked", f"the {store} did not give up its passphrase")
+                words = f"the {store} did not give up its passphrase"
             if held is None:
-                return self._is("locked", "it needs its passphrase")
+                opened = self._opened()
+                if opened is None:
+                    return self._is("locked", words)
+                return self._is("ready", f"it was open already, and the {store} did not give up its passphrase again",
+                                *opened)
             try:
                 key = signkey.load(path, held)
             except signkey.KeyProblem as again:

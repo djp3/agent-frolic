@@ -354,6 +354,28 @@ async def test_a_key_the_store_did_not_take_stays_open_when_only_the_address_cha
 
 
 @drive
+async def test_a_key_stays_open_when_the_address_changes_and_the_store_does_not_answer(isolated, tmp_path, monkeypatch):
+    path = a_folder(tmp_path, an_entry())
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=str(path), passphrase=PASSPHRASE)
+        await until(pilot, lambda: len(FakeGrange.made) == 2)
+        assert app.signer.status.kept
+        with monkeypatch.context() as locked:
+            locked.setattr(isolated, "get_password", lambda *a: 1 / 0)
+            await ask_for(app, pilot, place="192.168.1.20")
+            await until(pilot, lambda: len(FakeGrange.made) == 3)
+        assert app.signer.status.state == "ready" and FakeGrange.made[-1].signer.headers("GET", "/v1/agents")
+        assert "did not give up its passphrase again" in app.lines[-1][1]
+        await ask_for(app, pilot, place="192.168.1.21")          # the store answers again: it is asked
+        await until(pilot, lambda: len(FakeGrange.made) == 4)
+        assert app.signer.status.state == "ready" and app.signer.status.words == ""
+
+
+@drive
 async def test_a_key_opened_for_a_grange_that_is_no_longer_named_starts_nothing(isolated, tmp_path, monkeypatch):
     """The store may keep the key waiting on its user, who names another grange meanwhile."""
     path, go = a_folder(tmp_path, an_entry()), threading.Event()

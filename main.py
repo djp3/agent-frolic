@@ -707,8 +707,9 @@ class Frolic(App):
         self.grange_state, self.grange_wrong, self.grange_ever = "asking", None, False
         self.grange_reading, self.reported = None, ()
         self.agent_numbers.clear()
-        before, self.signer = self.signer, Signer(self.settings.grange_key_file)
-        if before.key_file == self.signer.key_file and before.status.words and before.status.state == "ready" \
+        before = self.signer
+        self.signer, was = Signer(self.settings.grange_key_file, before=before), before.status
+        if before.key_file == self.signer.key_file and was.words and was.state == "ready" and not was.kept \
                 and not passphrase:               # open, though the store did not take its passphrase: opened
             self.signer = before                  # again, it would ask the user for it once more
             self.watch_grange(self.grange_run)
