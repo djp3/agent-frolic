@@ -313,7 +313,8 @@ agent of yours that you do not know, it came from one of those.
 - **A grange you named that cannot be reached** shows no agents. The setup says what the network
   said of it.
 - **A grange whose fingerprint nobody has confirmed** is sent nothing. `k` on the setup screen shows
-  it, to compare and confirm.
+  it, to compare and confirm. agent-frolic looks again every quarter of a minute, so what `k` shows is
+  what the grange has now.
 - **A grange that shows another fingerprint than the one you confirmed** is sent nothing either: it
   has a new key, or something else answers there. agent-frolic looks again every quarter of a minute,
   and goes on by itself once the confirmed one is back. `k` shows both, and forgets the old one when

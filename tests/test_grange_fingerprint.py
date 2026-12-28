@@ -189,6 +189,46 @@ async def test_only_the_fingerprint_that_was_on_the_screen_is_acted_on(isolated,
 
 
 @drive
+async def test_the_fingerprint_to_confirm_is_the_one_the_grange_shows_now(isolated):
+    """Its key is made anew, or it is stopped, before anybody has confirmed the first."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await shows(app, pilot, soon(not_held(OLD)))
+        assert OLD in await press_k(app, pilot)
+        await pilot.press("n")
+        await shows(app, pilot, soon(not_held(NEW)))
+        drawn = await press_k(app, pilot)
+        assert NEW in drawn and OLD not in drawn
+        await pilot.press("n")
+        await shows(app, pilot, soon(GrangeError("down", "No agent-grange is running on this Mac (port 7788).")))
+        assert app.agents_amiss() == "" and "nobody has confirmed" not in screen(app).split("log")[0]
+        await press_k(app, pilot)
+        assert not app.in_dialog() and app.grange_held() == "" and len(FakeGrange.made) == 1
+
+
+@pytest.mark.parametrize("meanwhile", ["another is shown", "it does not answer"])
+@drive
+async def test_the_fingerprint_that_was_compared_is_the_one_confirmed(isolated, tmp_path, meanwhile):
+    """Comparing takes a while. Whatever the grange does by the end of it, what a person said is
+    right is what was on the screen, and the grange is held to that."""
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await shows(app, pilot, soon(not_held(NEW)))
+        assert NEW in await press_k(app, pilot)
+        await shows(app, pilot, soon(not_held(OLD) if meanwhile == "another is shown" else
+                                     GrangeError("trouble", "The agent-grange on this Mac did not answer.")))
+        await pilot.press("y")
+        await until(pilot, lambda: len(FakeGrange.made) == 2)
+        assert FakeGrange.made[1].held == NEW and kept(tmp_path) == {HERE: NEW}
+
+
+@drive
 async def test_k_says_so_when_there_is_no_fingerprint_yet(isolated):
     a_board()
     app = main.Frolic()

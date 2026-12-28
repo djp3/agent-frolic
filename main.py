@@ -829,7 +829,9 @@ class Frolic(App):
     def action_fingerprint(self) -> None:
         """Have a person see to the grange's fingerprint: confirm the one it shows when none is
         confirmed, or forget the one that is, which the grange has to be when it shows another.
-        What is answered is about the fingerprint that was on the screen, and no other."""
+        What is answered is about the fingerprint that was on the screen, and no other: the one
+        confirmed is the one that was compared, whatever the grange shows by then, and it is
+        held to that. The one confirmed before is forgotten only while what was said of it stands."""
         if self.in_dialog():
             return
 
@@ -846,7 +848,9 @@ class Frolic(App):
         def answered(yes: bool | None) -> None:
             if not yes:
                 return
-            if seen() != on_screen:               # the confirmed grange is back, say: that one is not forgotten
+            now = seen()
+            if now[:2] != (at, held) or (held and now != on_screen):      # the confirmed grange is back, say:
+                                                  # that one is not forgotten
                 self.say("nothing was changed: the grange no longer shows what was on the screen. Press k to look again",
                          INK)
                 return self.draw()
