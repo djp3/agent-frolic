@@ -14,8 +14,9 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 datas, binaries, hiddenimports = [(os.path.join(ROOT, "VERSION"), ".")], [], []
 # textual and rich ship data files and import modules lazily; ngrok is a native library
 # that tunnel.py imports only when webhooks are turned on. cryptography, which signkey.py signs
-# with, is found from its import and needs no collecting; the self-check signs once, so a build
-# that left it out fails there.
+# with, and pyOpenSSL, which grange_tls.py connects with, are found from their imports and need no
+# collecting; the self-check signs once and makes one encrypted connection, so a build that left
+# either out fails there.
 for pkg in ("textual", "rich", "ngrok"):
     d, b, h = collect_all(pkg)
     datas += d

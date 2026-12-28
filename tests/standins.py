@@ -213,8 +213,8 @@ class FakeGrange:
     made: list["FakeGrange"] = []
     failing: Exception | None = None              # set, every question fails so, once the answers are used up
 
-    def __init__(self, port=7788, host="127.0.0.1", signer=None):
-        self.port, self.host, self.signer, self.closed = port, host, signer, threading.Event()
+    def __init__(self, port=7788, host="127.0.0.1", signer=None, held=""):
+        self.port, self.host, self.signer, self.held, self.closed = port, host, signer, held, threading.Event()
         self.called = called(host, port)
         FakeGrange.made.append(self)
 

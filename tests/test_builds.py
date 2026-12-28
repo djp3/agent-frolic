@@ -14,8 +14,10 @@ BOTH_WAYS = {"cffi", "cryptography", "pycparser"}      # what signs the calls to
 
 
 def locked(name: str) -> dict[str, str]:
-    """The packages a lock names, each with its version."""
-    return dict(re.findall(r"^([a-z0-9._-]+)==([^\s\\]+)", (ROOT / name).read_text(), re.MULTILINE | re.IGNORECASE))
+    """The packages a lock names, each with its version. A lock has a name in small letters
+    (pyopenssl), however its project writes it (pyOpenSSL), and so has this."""
+    return {package.lower(): version for package, version in re.findall(
+        r"^([a-z0-9._-]+)==([^\s\\]+)", (ROOT / name).read_text(), re.MULTILINE | re.IGNORECASE)}
 
 
 def build_python() -> str:
@@ -45,7 +47,7 @@ def test_every_package_in_a_lock_has_its_hashes(lock):
 def test_every_pin_is_in_its_lock_at_that_version():
     for pins, lock in (("requirements.txt", "requirements.lock"), ("requirements-build.txt", "requirements.lock"),
                        ("requirements-linux.txt", "requirements-linux.lock")):
-        named = dict(re.findall(r"^([A-Za-z0-9._-]+)==(\S+)", (ROOT / pins).read_text(), re.MULTILINE))
+        named = locked(pins)
         assert named and named.items() <= locked(lock).items(), pins
 
 

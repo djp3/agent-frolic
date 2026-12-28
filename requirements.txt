@@ -9,3 +9,4 @@ keyring==25.7.0         # the system's store for secrets: the Keychain, the Secr
 ngrok==1.7.0            # the tunnel GitHub's webhooks arrive through, run inside the app (tunnel.py)
 truststore==0.10.5      # HTTPS certificates judged by the system, not by a file in the Python it was built with
 cryptography==51.0.1    # opens the key file that signs the calls to a grange, and signs them (signkey.py)
+pyOpenSSL==26.5.1       # the encrypted connection to a grange, over cryptography's own OpenSSL (grange_tls.py)

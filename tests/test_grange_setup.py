@@ -11,13 +11,14 @@ from textual.widgets import Input
 
 import desktop
 import grange
+import grange_tls
 import keychain
 import linux_desktop
 import mac_desktop
 import main
 import signing
 import signkey
-from grange import GrangeError, turned_away
+from grange import GrangeError, turned_away, unsigned
 from repos import RepoStore
 from settings import Settings
 from signing import Signing
@@ -26,7 +27,8 @@ from test_signkey import PASSPHRASE, a_folder, an_entry
 
 SIZE = (170, 50)
 THE_TEAM = (("djp3", "o-app-pr-98 fix tests", "busy"), ("mira", "o-app-pr-7 docs", "idle"))
-UNSIGNED = turned_away({"error": "no", "refusal_reason": "call_not_signed"}, Signing("none"))
+REMOVED = turned_away({"error": "no", "refusal_reason": "key_removed"},
+                      Signing("ready", agent="mira-reader", group="default", key_serial=1))
 
 
 def a_board(**settings) -> None:
@@ -70,7 +72,7 @@ async def test_g_names_a_grange_on_another_computer_and_it_is_asked_from_then_on
         await pilot.pause()
         drawn = screen(app)
         assert "Name the grange" in drawn and "127.0.0.1:7788" in drawn
-        assert "answers are not encrypted: ask it over a network you trust, or through" in drawn
+        assert "connection is encrypted. The first time, press k to compare the" in drawn
         assert "AGENT_FROLIC_GRANGE" not in drawn                # which names none in this run
         await fill(app, pilot, place="Grange.local:17981", key="", passphrase="")
         await until(pilot, lambda: len(FakeGrange.asked) >= 2 and FakeGrange.asked[-1] == (17981, None))
@@ -81,7 +83,7 @@ async def test_g_names_a_grange_on_another_computer_and_it_is_asked_from_then_on
         FakeGrange.answers.put(team(*THE_TEAM))
         await until(pilot, lambda: app.reported)
         await pilot.pause(0.1)
-        assert "✓ answers on grange.local:17981 as djp3 · not encrypted on its way here" in screen(app)
+        assert "✓ answers on grange.local:17981 as djp3 · you confirmed its fingerprint: k shows it" in screen(app)
 
 
 @drive
@@ -281,8 +283,8 @@ async def test_a_passphrase_is_taken_to_the_letter(isolated, tmp_path, monkeypat
 
 
 @drive
-async def test_a_key_that_wants_its_passphrase_says_so_and_the_grange_is_asked_all_the_same(isolated, tmp_path):
-    """A grange from before release 1.3.0 answers a call that is not signed."""
+async def test_a_key_that_wants_its_passphrase_says_so_and_nothing_can_be_signed_until_it_has_it(isolated, tmp_path):
+    """The grange is reached meanwhile, so that its fingerprint can be seen to."""
     path = a_folder(tmp_path, an_entry())
     a_board(grange_key_file=str(path))
     app = main.Frolic()
@@ -292,8 +294,12 @@ async def test_a_key_that_wants_its_passphrase_says_so_and_the_grange_is_asked_a
         assert app.signer.status.state == "locked" and FakeGrange.made[-1].signer.headers("GET", "/v1/agents") == {}
         await to_setup(app, pilot)
         assert "key       ✗ mira-reader-private.pem: it needs its passphrase   press g to type it" in screen(app)
-        FakeGrange.answers.put(team(*THE_TEAM))
-        await until(pilot, lambda: app.reported)
+        FakeGrange.answers.put(unsigned(app.signer.status))
+        await until(pilot, lambda: app.grange_state == "unsigned")
+        await pilot.pause(0.1)
+        assert app.agents_amiss() == "agent-grange needs your key: no agents shown · s to fix"
+        assert "✗ answers signed calls only, and the key here is not open: nothing is sent to it" in screen(app)
+        assert "to fix    press g to type its passphrase" in screen(app)
         await ask_for(app, pilot, passphrase="not it")
         await until(pilot, lambda: len(FakeGrange.made) == 2)
         await pilot.pause(0.1)
@@ -485,16 +491,16 @@ async def test_a_grange_that_turns_the_app_away_is_said_on_the_board_and_the_set
     app = main.Frolic()
     async with app.run_test(size=SIZE) as pilot:
         await settle(app, pilot)
-        FakeGrange.failing = GrangeError("refused", UNSIGNED.said, 0.01, UNSIGNED.why, UNSIGNED.fix)
+        FakeGrange.failing = GrangeError("refused", REMOVED.said, 0.01, REMOVED.why, REMOVED.fix)
         await until(pilot, lambda: len(FakeGrange.asked) >= 3)
         await pilot.pause(0.3)
         assert app.grange_state == "refused" and app.agents_amiss() == app.GRANGE_REFUSED
         assert "✗ agent-grange turns this app away: no agents shown · s to fix" in screen(app)
-        assert [said for _, said, _ in app.lines].count(UNSIGNED.said) == 1
+        assert [said for _, said, _ in app.lines].count(REMOVED.said) == 1
         await to_setup(app, pilot)
         drawn = screen(app)
-        assert "grange    ✗ turns this app away: it answers signed calls only, and no key is named here" in drawn
-        assert "to fix    press g to name the key file your group's super user makes for you" in drawn
+        assert "grange    ✗ turns this app away: the key of mira-reader was removed" in drawn
+        assert "to fix    a new key from your group's super user: press g to name its file" in drawn
 
 
 @drive
@@ -507,7 +513,7 @@ async def test_agents_already_shown_are_not_said_to_be_missing_when_a_key_is_tur
         await settle(app, pilot)
         FakeGrange.answers.put(team(*THE_TEAM))
         await until(pilot, lambda: app.reported)
-        FakeGrange.failing = GrangeError("refused", UNSIGNED.said, 0.01, UNSIGNED.why, UNSIGNED.fix)
+        FakeGrange.failing = GrangeError("refused", REMOVED.said, 0.01, REMOVED.why, REMOVED.fix)
         await until(pilot, lambda: app.grange_state == "refused")
         assert app.agents_amiss() == "agent-grange turns this app away · s to fix" and app.reported
         clock[0] += grange.GRACE + 1                             # its minute is over
@@ -575,6 +581,13 @@ async def test_in_a_window_lower_than_the_dialog_the_field_being_typed_in_is_on_
 def test_no_line_of_the_dialogs_help_is_wider_than_its_box(monkeypatch, platform):
     monkeypatch.setattr(desktop, "current", platform)
     assert max(len(line) for line in main.grange_help("192.168.100.200:17981")) <= 72
+
+
+def test_a_copy_that_cannot_connect_to_a_grange_fails_its_self_check(isolated, monkeypatch, capsys):
+    monkeypatch.setattr(grange_tls, "EXCHANGE", "one it does not have")
+    assert main.selfcheck() == 1
+    said = capsys.readouterr()
+    assert "this copy cannot reach a grange: its key exchange is not the post-quantum one" in said.out + said.err
 
 
 def test_a_copy_that_cannot_sign_fails_its_self_check(isolated, monkeypatch, capsys):

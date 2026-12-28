@@ -41,21 +41,24 @@ The team's agents come from an agent-grange (grange.py): the one on this compute
 settings or AGENT_FROLIC_GRANGE name elsewhere. It is asked from mount to unmount, by a thread
 of its own: each question is held by the grange until its picture changes, so an agent that
 starts or stops shows within moments. Each answer is the whole picture and replaces the last:
-each lead agent's list of its agents, as agent-grange 1.2.0 and later give it. From 1.3.0 a
-grange answers signed calls only: the key they are signed with (signing.py) is opened before
-the first question, by a worker, since that may wait on the store for secrets. Naming another
-grange or another key starts the asking afresh, and what comes of the one before is dropped
-(grange_run). The board's picture puts each agent on the pull request its name says
-(picture.placed). A Mac with no grange is no trouble: the board is then of people and teams
+each lead agent's list of its agents. Every question goes over an encrypted connection, to the
+grange that a person confirmed at that address, and is signed. What a grange shows of itself the
+first time, its fingerprint, is compared and confirmed on the setup screen (grange_tls.py), and
+until then nothing is sent to it. The key the questions are signed with (signing.py) is opened
+before the first, by a worker, since that may wait on the store for secrets; without one none is
+asked. Naming another grange or another key starts the asking afresh, and what comes of the one
+before is dropped (grange_run). The board's picture puts each agent on the pull request its name
+says (picture.placed). A Mac with no grange is no trouble: the board is then of people and teams
 alone. When a grange that was answering stops, what it last reported stays for a minute and is
 then let go: the thread that asks keeps that minute, and says when it is over.
 
 Setup keys: t paste a token, f forget it, a add a repository, up/down pick one, shift+up /
-shift+down (or [ and ]) move it up or down the list, space show or hide it, x remove it,
-b set its long-lived branches (the ones never drawn as a stack), w set up webhooks,
-W turn them off, r register the hooks again, g name the grange and the key its calls are signed
-with, p switch between the pull requests and the log, u read GitHub now, s or escape back to the
-board, q quit. In the pull request list the arrows and page up / page down scroll.
+shift+down (or [ and ]) move it up or down the list, space show or hide it, x remove it, b set
+its long-lived branches (the ones never drawn as a stack), w set up webhooks, W turn them off, r
+register the hooks again, g name the grange and the key its calls are signed with, k compare the
+grange's fingerprint and confirm it, or forget the one confirmed, p switch between the pull
+requests and the log, u read GitHub now, s or escape back to the board, q quit. In the pull
+request list the arrows and page up / page down scroll.
 
 Everything that talks to GitHub, ngrok or the grange runs on a thread of its own and reports
 back to the screen; the screen never waits on the network. A secret is read from the Keychain by the
@@ -95,6 +98,7 @@ from textual.widgets import Input, Static
 
 import address
 import desktop
+import grange_tls
 import keychain
 import signkey
 from apppaths import app_version, log_dir, make_folder
@@ -206,16 +210,39 @@ def grange_help(named: str = "") -> list[str]:
     here = desktop.here()
     return [
         f"127.0.0.1:7788 is the grange on {here}. One on another",
-        "computer is asked at its address, once its port is open to you. Its",
-        "answers are not encrypted: ask it over a network you trust, or through",
-        "a tunnel.",
+        "computer is asked at its address, once its port is open to you. Every",
+        "connection is encrypted. The first time, press k to compare the",
+        "grange's fingerprint and confirm it.",
         "",
-        "From release 1.3.0 a grange answers signed calls only. Your group's",
-        "super user makes the key (make new-key ID=<id> READ_ONLY=1) and hands",
-        "you two files and a passphrase. Keep the two files in one folder.",
+        "A grange answers signed calls only. Your group's super user makes the",
+        "key (make new-key ID=<id> READ_ONLY=1) and hands you two files and a",
+        "passphrase. Keep the two files in one folder.",
         *(["", f"{GRANGE_ENV} names {named} for this run.",
            "What is saved here is asked from now on in its place."] if named else []),
     ]
+
+
+def compare_help(host: str, shown: str) -> str:
+    """What the dialog says that asks whether a grange's fingerprint is the right one. The
+    fingerprint comes first, by itself: it is what is compared, digit by digit."""
+    sent = ("the one its user sent you, by a way nobody on the network can change: in person, by voice, or in a "
+            "message you both trust.")
+    how = (f"Compare it with the TLS key that make up prints in agent-grange on {desktop.here()} (make info prints it "
+           f"again). If a tunnel brings a grange on another computer here, compare it with {sent}"
+           if address.is_here(host) else f"Compare it with {sent}")
+    return (f"{shown}\n\n{how}\n\nOnce you confirm it, agent-frolic asks that grange, refuses any other at its "
+            "address, and does not ask you again.")
+
+
+def changed_help(host: str, held: str, shown: str) -> str:
+    """What the dialog says when a grange shows another fingerprint than the one confirmed."""
+    known = ("you know that the key is new (after make new-tls-key, or when the grange's volume was lost), or its user "
+             "says so of a grange that a tunnel brings here" if address.is_here(host) else
+             "the grange's user says that the key is new")
+    return (f"You confirmed:\n{held}\n\nIt shows now:\n{shown}\n\nEither it has a new key or something else answers "
+            "there, and agent-frolic cannot tell which. Nothing is sent. It looks again by itself, and goes on once the "
+            f"confirmed one is back.\n\nForget the old one only if {known}. Then press k again to compare the new one "
+            "and confirm it.")
 
 
 # ---- small dialogs ---------------------------------------------------------------------
@@ -277,16 +304,16 @@ class Confirm(ModalScreen[bool]):
     BINDINGS = [Binding("y", "answer(True)", show=False), Binding("n", "answer(False)", show=False),
                 Binding("escape", "answer(False)", show=False)]
 
-    def __init__(self, question: str, detail: str = "") -> None:
+    def __init__(self, question: str, detail: str = "", keys: str = "y yes · n no") -> None:
         super().__init__()
-        self.question, self.detail = question, detail
+        self.question, self.detail, self.keys = question, detail, keys
 
     def compose(self) -> ComposeResult:
         with Vertical(id="box"):
             yield Static(Text(self.question, style=f"bold {INK}"), id="title")
             if self.detail:
                 yield Static(Text(self.detail, style=INK2), id="about")
-            yield Static(Text("y yes · n no", style=MUTED), id="keys")
+            yield Static(Text(self.keys, style=MUTED), id="keys")
 
     def action_answer(self, yes: bool) -> None:
         self.dismiss(yes)
@@ -297,10 +324,11 @@ class Confirm(ModalScreen[bool]):
 # The hints at the foot of the setup: each a key and a word or two, drawn as the board's are.
 SETUP_HINTS = [("t", "Token"), ("f", "Forget"), ("a", "Add repo"), ("↑↓", "Pick"), ("[ ]", "Move"),
                ("space", "Show/hide"), ("x", "Remove"), ("b", "Branches"), ("w", "Webhooks"), ("W", "Off"),
-               ("r", "Hooks"), ("g", "Grange"), ("p", "Pulls / log"), ("u", "Update"), ("s", "Board"), ("q", "Quit")]
-# All of them need 167 cells. In a narrower window these are left out, the first first: the
+               ("r", "Hooks"), ("g", "Grange"), ("k", "Fingerprint"), ("p", "Pulls / log"), ("u", "Update"),
+               ("s", "Board"), ("q", "Quit")]
+# All of them need 182 cells. In a narrower window these are left out, the first first: the
 # ones seldom wanted go before the ones a new user needs. The way to the board and out stay.
-SETUP_LEFT_OUT_FIRST = ["W", "r", "[ ]", "b", "p", "u", "x", "space", "↑↓", "f", "g", "w", "a", "t"]
+SETUP_LEFT_OUT_FIRST = ["k", "W", "r", "[ ]", "b", "p", "u", "x", "space", "↑↓", "f", "g", "w", "a", "t"]
 
 
 class SetupScreen(Screen):
@@ -321,6 +349,7 @@ class SetupScreen(Screen):
         Binding("b", "app.branches", show=False),
         Binding("w", "app.webhooks", show=False), Binding("W", "app.webhooks_off", show=False),
         Binding("r", "app.register", show=False), Binding("g", "app.grange", show=False),
+        Binding("k", "app.fingerprint", show=False),
         Binding("p", "app.view", show=False), Binding("u", "app.update", show=False),
         Binding("s", "app.setup_done", show=False), Binding("escape", "app.setup_done", show=False),
         Binding("q", "app.quit", show=False),
@@ -400,6 +429,12 @@ class Frolic(App):
     GRANGE_REFUSED = "agent-grange turns this app away: no agents shown · s to fix"
     GRANGE_REFUSED_YET = "agent-grange turns this app away · s to fix"
     GRANGE_UNREACHED = "no agent-grange answers: no agents shown · s to fix"   # one that was named, and never has
+    GRANGE_PLAIN = "agent-grange is not encrypted: no agents shown · s to fix"             # it does not speak TLS
+    GRANGE_PLAIN_YET = "agent-grange is not encrypted · s to fix"
+    GRANGE_UNCONFIRMED = "agent-grange is to be confirmed: no agents shown · s to fix"     # its fingerprint is
+    GRANGE_CHANGED = "agent-grange shows another fingerprint: no agents shown · s to fix"
+    GRANGE_CHANGED_YET = "agent-grange shows another fingerprint · s to fix"
+    GRANGE_UNSIGNED = "agent-grange needs your key: no agents shown · s to fix"            # there is none to sign with
     ASTRAY_SHOWN = 4              # rows the setup gives the agents that are not shown: the last says how many more
     CSS = f"""
     Screen {{ background: {PLANE}; color: {INK}; }}
@@ -526,7 +561,8 @@ class Frolic(App):
         self.signer = Signer(self.settings.grange_key_file)      # what signs the calls to it
         self.grange_run = 0                       # bumped each time the asking begins afresh: news from the
                                                   # one before, whose number is no longer this one, is dropped
-        self.grange_state = "asking" if ask_grange else "off"     # "asking" | "ok" | "down" | "stale" |
+        self.grange_state = "asking" if ask_grange else "off"     # "asking" | "ok" | "down" | "stale" | "plain" |
+                                                  # "unconfirmed" | "changed" | "unsigned" |
                                                   # "refused" | "trouble", or "off" when it is not to be asked
         self.grange_wrong: GrangeError | None = None  # what is wrong, unless it is "asking" or "ok"
         self.grange_reading: Reading | None = None    # its last answer, for as long as that is believed
@@ -700,13 +736,7 @@ class Frolic(App):
         one before is asked no more, and what it said is gone from the board, since it may be
         another team's. The key is opened first, by a worker; `passphrase` is the one just
         typed for it, "" when none was."""
-        self.grange_run += 1
-        if self.watch is not None:
-            self.watch.stop()
-            self.watch = None
-        self.grange_state, self.grange_wrong, self.grange_ever = "asking", None, False
-        self.grange_reading, self.reported = None, ()
-        self.agent_numbers.clear()
+        self.leave_grange()
         before = self.signer
         self.signer, was = Signer(self.settings.grange_key_file, before=before), before.status
         if before.key_file == self.signer.key_file and was.words and was.state == "ready" and not was.kept \
@@ -718,11 +748,21 @@ class Frolic(App):
         else:
             self.watch_grange(self.grange_run)
 
+    def leave_grange(self) -> None:
+        """Ask the grange nothing more, and let go of all it said."""
+        self.grange_run += 1
+        if self.watch is not None:
+            self.watch.stop()
+            self.watch = None
+        self.grange_state, self.grange_wrong, self.grange_ever = "asking", None, False
+        self.grange_reading, self.reported = None, ()
+        self.agent_numbers.clear()
+
     @work(thread=True, group="grange")
     def open_key(self, run: int, signer: Signer, passphrase: str) -> None:
         """Open the key the calls are signed with: it reads files, and may wait on the store for
-        secrets, which may be asking the user. The grange is asked whatever comes of it: one
-        from before release 1.3.0 answers a call that is not signed, and a later one says why not."""
+        secrets, which may be asking the user. The grange is reached whatever comes of it, so that
+        its fingerprint can be seen to meanwhile, but it is asked nothing without a key."""
         signer.open(passphrase)
         if passphrase and run != self.grange_run:       # it may have been kept after forget_key looked
             self.forget_passphrase(signer.key_file)
@@ -756,7 +796,7 @@ class Frolic(App):
             self.say(f"calls to the agent-grange are signed as {key.agent}, a read-only agent of the group "
                      f"{key.group}" + (f": {key.words}" if key.words else ""), INK if key.words else INK2)
         else:
-            self.say(f"calls to the agent-grange are not signed: {name}: {key.words}", INK)
+            self.say(f"the agent-grange is asked nothing, with no key to sign with: {name}: {key.words}", INK)
         self.watch_grange(run)
         self.draw()
 
@@ -766,7 +806,8 @@ class Frolic(App):
             self.later(self.grange_news, run, fn, *args)
 
         host, port = self.grange_at
-        self.watch = Watch(Grange(port, host, self.signer), lambda reading: hand_on(self.grange_answered, reading),
+        self.watch = Watch(Grange(port, host, self.signer, self.grange_held()),
+                           lambda reading: hand_on(self.grange_answered, reading),
                            lambda wrong: hand_on(self.grange_failed, wrong), lambda: hand_on(self.forget_agents))
         self.watch.start()
 
@@ -776,10 +817,66 @@ class Frolic(App):
 
     @property
     def grange_named(self) -> bool:
-        """Whether the user has said there is a grange to ask: one on another computer, or a key to
-        ask one with. That it does not answer is then amiss, and not how things are on a Mac
-        without one."""
-        return not address.is_here(self.grange_at[0]) or bool(self.signer.key_file)
+        """Whether the user has said there is a grange to ask: one on another computer, a key to ask
+        one with, or a fingerprint confirmed for it. That it does not answer is then amiss, and not
+        how things are on a Mac without one."""
+        return not address.is_here(self.grange_at[0]) or bool(self.signer.key_file or self.grange_held())
+
+    def grange_held(self) -> str:
+        """The fingerprint a person confirmed for the grange that is asked, "" for none."""
+        return self.settings.grange_tls_keys.get(address.written(*self.grange_at), "")
+
+    def action_fingerprint(self) -> None:
+        """Have a person see to the grange's fingerprint: confirm the one it shows when none is
+        confirmed, or forget the one that is, which the grange has to be when it shows another.
+        What is answered is about the fingerprint that was on the screen, and no other."""
+        if self.in_dialog():
+            return
+
+        def seen() -> tuple[tuple[str, int], str, str]:
+            """The grange, the fingerprint confirmed for it, and the one it showed that is not that."""
+            return self.grange_at, self.grange_held(), self.grange_wrong.shown if self.grange_wrong is not None else ""
+
+        on_screen = at, held, shown = seen()
+        there = called(*at)
+        if not shown and not held:
+            self.say(f"the {there} has shown no fingerprint to confirm", INK)
+            return self.draw()
+
+        def answered(yes: bool | None) -> None:
+            if not yes:
+                return
+            if seen() != on_screen:               # the confirmed grange is back, say: that one is not forgotten
+                self.say("nothing was changed: the grange no longer shows what was on the screen. Press k to look again",
+                         INK)
+                return self.draw()
+            where, keys = address.written(*at), self.settings.grange_tls_keys
+            if held:
+                del keys[where]
+            else:
+                keys[where] = shown
+            self.say(f"the fingerprint of the {there} was {'forgotten' if held else 'confirmed'}: {held or shown}")
+            if not self.settings.save():
+                self.say("that was not saved, and holds for this run alone: the settings file could not be written, "
+                         "and the log says why", INK)
+            # The key is as it was, so it is not opened again. While it is still being opened there
+            # is no watch yet, and the one to come holds the grange to what is confirmed then.
+            if self.watch is not None:
+                self.leave_grange()
+                self.watch_grange(self.grange_run)
+            self.draw()
+
+        if not held:
+            asked = Confirm("Is this the grange's fingerprint?", compare_help(at[0], shown),
+                            "y they are the same: confirm it · n not now")
+        elif shown:
+            asked = Confirm("The grange shows another fingerprint", changed_help(at[0], held, shown),
+                            "y forget the old one · n leave it")
+        else:
+            asked = Confirm("Forget the grange's fingerprint?",
+                            f"{held}\n\nThis is the one you confirmed for the {there}. Once it is forgotten, nothing is "
+                            "sent there until you confirm the one it shows then.", "y forget it · n keep it")
+        self.push_screen(asked, answered)
 
     def action_grange(self) -> None:
         """Name the grange to ask, and the key its calls are signed with."""
@@ -844,18 +941,17 @@ class Frolic(App):
         self.draw()
 
     def grange_failed(self, wrong: GrangeError) -> None:
-        """The grange did not answer, or refused. It is said once, not at every try. What it
-        last reported stays on the board for a while yet: a grange being restarted is back
-        within a minute. That minute is the watch's to keep (grange.Watch), from its first
-        failure, on a clock that stands still while the computer sleeps; when it is over the
-        watch says so, and `forget_agents` lets the report go. Finding no grange when none
-        has ever answered is how things are on a Mac without one, and is no trouble; nor
-        is finding something else on its port, which the watch then asks less and less
-        often."""
+        """The grange did not answer, or refused, or was sent nothing. It is said once, not at
+        every try. What it last reported stays on the board for a while yet: a grange being
+        restarted is back within a minute. That minute is the watch's to keep (grange.Watch), from
+        its first failure, on a clock that stands still while the computer sleeps; when it is over
+        the watch says so, and `forget_agents` lets the report go. Finding no grange when none has
+        ever answered is how things are on a Mac without one, and is no trouble; nor is finding
+        something else on its port, which the watch then asks less and less often."""
         before = self.grange_wrong
         if before is None or (wrong.kind, wrong.said) != (before.kind, before.said):
-            plain = wrong.kind in ("down", "trouble") and not self.grange_ever and not self.grange_named
-            self.say(wrong.said, INK2 if plain else INK)
+            usual = wrong.kind in ("down", "trouble", "plain") and not self.grange_ever and not self.grange_named
+            self.say(wrong.said, INK2 if usual else INK)
         self.grange_state, self.grange_wrong = wrong.kind, wrong
         self.draw()
 
@@ -908,7 +1004,8 @@ class Frolic(App):
 
     def agents_amiss(self) -> str:
         """What the board says, for as long as it is so, when the agents it would show are
-        not there: the grange is out of date, or turns this app's calls away, or one that was
+        not there: the grange is out of date, or turns this app's calls away, or is sent none
+        since its fingerprint is to be seen to or there is no key to sign with, or one that was
         answering has stopped and what it last reported has been let go, or one that was
         named has never answered. "" when nothing is amiss, which a Mac with no grange is not.
 
@@ -920,6 +1017,14 @@ class Frolic(App):
             return self.GRANGE_STALE if self.grange_reading is None else self.GRANGE_STALE_YET
         if self.grange_state == "refused":
             return self.GRANGE_REFUSED if self.grange_reading is None else self.GRANGE_REFUSED_YET
+        if self.grange_state == "plain" and (self.grange_named or self.grange_ever):
+            return self.GRANGE_PLAIN if self.grange_reading is None else self.GRANGE_PLAIN_YET
+        if self.grange_state == "unconfirmed":
+            return self.GRANGE_UNCONFIRMED
+        if self.grange_state == "changed":
+            return self.GRANGE_CHANGED if self.grange_reading is None else self.GRANGE_CHANGED_YET
+        if self.grange_state == "unsigned":
+            return self.GRANGE_UNSIGNED
         if self.grange_state in ("down", "trouble") and self.grange_reading is None:
             return self.GRANGE_LOST if self.grange_ever else self.GRANGE_UNREACHED if self.grange_named else ""
         return ""
@@ -2421,9 +2526,24 @@ class Frolic(App):
         if wrong is None:
             said = f"answers on {address.written(host, port)}"
             out.append("✓ ", style=GOOD).append(cut(said, room), style=INK)
-            bare = " · not encrypted on its way here" if elsewhere else ""
-            name = cut(f" as {reading.grange}", max(0, room - len(said) - len(bare))) if reading.grange else ""
-            out.append(name, style=INK2).append(bare if len(said) + len(bare) <= room else "", style=MUTED)
+            name = cut(f" as {reading.grange}", max(0, room - len(said))) if reading.grange else ""
+            out.append(name, style=INK2)
+            held = " · you confirmed its fingerprint: k shows it"
+            out.append(held if len(said) + cell_len(name) + len(held) <= room else "", style=MUTED)
+        elif wrong.kind == "unconfirmed":
+            out.append("? ", style=WARN)
+            out.append(cut("shows a fingerprint that nobody has confirmed yet: nothing is sent to it", room), style=INK)
+            out.append("\n   to fix    ", style=MUTED)
+            out.append(cut("press k to compare it with the one its user has, and confirm it", room + 2), style=INK)
+        elif wrong.kind == "changed":
+            out.append("✗ ", style=CRIT)
+            out.append(cut("shows another fingerprint than the one you confirmed: nothing is sent to it", room),
+                       style=INK)
+            out.append("\n   to fix    ", style=MUTED).append(cut("press k to see both, and what to do", room + 2), style=INK)
+        elif wrong.kind == "unsigned":
+            out.append("✗ ", style=CRIT)
+            out.append(cut(f"answers signed calls only, and {wrong.why}: nothing is sent to it", room), style=INK)
+            out.append("\n   to fix    ", style=MUTED).append(cut(wrong.fix, room + 2), style=INK)
         elif wrong.kind == "refused":
             out.append("✗ ", style=CRIT).append(cut(f"turns this app away: {wrong.why}", room), style=INK)
             if wrong.fix:
@@ -2436,6 +2556,14 @@ class Frolic(App):
             out.append(f"none is running on {desktop.here()} (port {port})", style=INK2)
             return out.append("   agent-grange brings your team's agents onto the board · press g for one elsewhere",
                               style=MUTED)
+        elif wrong.kind == "plain":
+            alarm = self.grange_named or self.grange_ever         # else likely some other server than an old grange
+            out.append("✗ " if alarm else "", style=CRIT)
+            out.append(cut(f"what answers there does not speak TLS: nothing is sent to it (port {port})", room),
+                       style=INK if alarm else INK2)
+            out.append("\n   to fix    ", style=MUTED)
+            out.append(cut("make update in the grange's folder, if it is older than 1.5.0; else press g to name another",
+                           room + 2), style=INK if alarm else INK2)
         elif wrong.kind == "trouble" and not self.grange_ever:
             # Nothing has answered as a grange since the app began: more likely something else
             # listens on its port than a grange in trouble. Said, and not as an alarm.
@@ -2651,13 +2779,14 @@ def selfcheck() -> int:
     """For the builds (scripts/build_app.sh and its like): prove this copy of the app is whole, and say so.
 
     It loads the parts a packaged copy could be missing (ngrok's library, the library behind
-    the store for secrets, the system's certificate trust) and signs once, as a call to a grange
-    is signed, with a key made for it. Then it starts the app without a
+    the store for secrets, the system's certificate trust), signs once, as a call to a grange is
+    signed, with a key made for it, and makes one encrypted connection, as to a grange, to itself.
+    Then it starts the app without a
     screen, with an empty stand-in for that store and empty settings in a temporary folder, and told not
     to ask the agent-grange. So it reads no secret, and talks to nobody: with no token
     there is nothing to ask GitHub, and whatever listens on the grange's port on the
     computer that builds is left alone. Returns 0 when the setup screen drew, HTTPS is
-    judged by what the system trusts, and this copy can sign."""
+    judged by what the system trusts, and this copy can sign and can connect to a grange."""
     import ngrok                                               # noqa: F401  only that it loads
     desktop.current().secrets()                                # loaded, and asked for nothing
     trusted = use_system_trust()
@@ -2685,10 +2814,10 @@ def selfcheck() -> int:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    unsigned = signkey.cannot_sign()
+    unsigned, unreached = signkey.cannot_sign(), grange_tls.cannot_connect()
     trouble = "; ".join(why for ok, why in ((drew, "the setup screen did not draw"),
                                             (trusted, "HTTPS is not judged by what the system trusts"),
-                                            (not unsigned, unsigned)) if not ok)
+                                            (not unsigned, unsigned), (not unreached, unreached)) if not ok)
     print(f"agent-frolic {app_version() or '(no version)'}: "
           + (f"self-check FAILED: {trouble}" if trouble else "self-check passed"))
     return 1 if trouble else 0

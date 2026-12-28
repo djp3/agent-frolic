@@ -147,8 +147,8 @@ asks for, and its address if it is not on this computer: see [the
 key](#the-key-agent-frolic-signs-with) and [a grange on another
 computer](#a-grange-on-another-computer). This part says whether the grange answers, how many lead
 agents speak for your team's agents and which of them state yours, how many agents it reports, and
-how many of those are on the pull requests on your board. When the grange is out of date or turns
-the app away, it says why and what to do. Without a grange the board is of people and teams alone.
+how many of those are on the pull requests on your board. When the grange's fingerprint is to be
+confirmed, or it is out of date, or it turns the app away, it says so and what to do. Without a grange the board is of people and teams alone.
 
 | key | on the setup screen |
 |-----|---------------------|
@@ -161,6 +161,7 @@ the app away, it says why and what to do. Without a grange the board is of peopl
 | w / W | set up webhooks / turn them off |
 | r | register the webhooks again |
 | g | name the agent-grange to read, and the key your calls to it are signed with |
+| k | compare [the grange's fingerprint](#the-granges-fingerprint) and confirm it, or forget the one you confirmed |
 | p | switch between the log and a plain list of the pull requests |
 | page up / page down, home / end | scroll that list, while it is shown |
 | u | read GitHub now |
@@ -232,9 +233,10 @@ An agent is tied to its pull request by the name of its session: `<owner>-<repo>
 so `acme-web-pr-98` for pull request 98 of `acme/web`. You need not work it out: `c` copies the
 name for the selected pull request, and `C` copies it as Claude Code's `/rename` command.
 
-agent-frolic asks the agent-grange on this computer (release 1.2.0 or later), and when one
-answers, the agents appear. From release 1.3.0 a grange answers signed calls only, so agent-frolic
-needs [a key](#the-key-agent-frolic-signs-with). The rest of the setting up is in the other two:
+agent-frolic asks the agent-grange on this computer (release 1.5.0 or later). It needs two things
+from you, once: [a key](#the-key-agent-frolic-signs-with), since a grange answers signed calls only,
+and your word that [the grange is the right one](#the-granges-fingerprint). Then the agents appear.
+The rest of the setting up is in the other two:
 [agent-grange](https://github.com/djp3/agent-grange#where-to-go) has to be running on each
 computer, and [agent-farm](https://github.com/djp3/agent-farm#settings)'s reporting is off until
 you turn it on, and needs a key of its own.
@@ -262,23 +264,43 @@ you can go back.
 Only a read-only agent's key is taken. A lead agent's key, which can put agents on a board, is
 turned away, and so is a key with no entry file beside it, which is what a super user's key is.
 
+### The grange's fingerprint
+
+Every connection to a grange is encrypted, on your own computer too, with TLS 1.3 and a key exchange
+made to stand up to quantum computers. Encryption alone does not say who is at the other end, so
+each grange has a key of its own, and you confirm it once by its **fingerprint**, much as SSH asks
+about a computer it has not met.
+
+1. The first time, the setup says the grange shows a fingerprint that nobody has confirmed. Press `k`.
+2. Compare the fingerprint on the screen (`sha256:` and 64 digits) with the grange's own. If the grange
+   is on this computer, `make up` printed it, in agent-grange's folder, and `make info` prints it again.
+   If it is on another, have its user send you theirs by a way nobody on the network can change: in
+   person, by voice, or in a message you both trust.
+3. If they are the same, press `y`. Your agents appear.
+
+From then on agent-frolic sends that grange signed questions, and sends nothing at all to anything
+else that answers at its address. If another fingerprint turns up there, the board says so and `k`
+shows both. Forget the old one only if you know that the grange has a new key (after `make
+new-tls-key`, say). If the grange you confirmed comes back, the board goes on by itself.
+
 ### A grange on another computer
 
 If no grange runs on your computer, agent-frolic can read one on another. Press `g` on the setup
 screen and give its address: `192.168.1.20`, `192.168.1.20:17981` or `grange.local`, say (the port
-is 7788 when you give none). To go back to the one on this computer, empty the field.
+is 7788 when you give none). It may begin with `https://`, and not with `http://`: a grange is never
+asked without encryption. To go back to the one on this computer, empty the field.
 
-**A grange's answers are not encrypted.** Whoever can see them on their way can read what your
-team's agents are at work on. There are two ways to reach one:
+There are two ways to reach one, and [its fingerprint](#the-granges-fingerprint) is confirmed once
+either way:
 
-- **Through SSH**, which hides what passes. While this runs, the grange is at `127.0.0.1:17788`:
+- **At its own address.** A grange opens its port to its own computer only, until
+  `GRANGE_PUBLISH_ADDRESS` in its `.env` says otherwise.
+- **Through SSH**, when its port is not open to you. While this runs, the grange is at
+  `127.0.0.1:17788`:
 
   ```sh
   ssh -N -L 17788:127.0.0.1:7788 you@the-other-computer
   ```
-
-- **At its own address**, over a network you trust. A grange opens its port to its own computer
-  only, until `GRANGE_PUBLISH_ADDRESS` in its `.env` says otherwise (agent-grange 1.4.0 or later).
 
 On the Mac, macOS asks whether agent-frolic may reach your local network the first time it tries.
 If you said no, the setup says there is no way there: the switch is in **System Settings ▸ Privacy

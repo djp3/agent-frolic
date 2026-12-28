@@ -15,6 +15,9 @@ environment, in the words agent-farm and agent-grange-viz take for theirs:
     AGENT_FROLIC_GRANGE=:17981                another port, the address as the file has it
     AGENT_FROLIC_GRANGE=[fd7a::5]:7788        an IPv6 address is in brackets before a port
 
+The fingerprint a person confirmed for each grange is kept here too, by its address and port, so
+that one is asked about once, whichever way the grange was named.
+
 Nothing secret belongs here. Tokens are in the system's store for them (keychain.py), and so is
 the passphrase of the key the calls to a grange are signed with: the name of that key's file is
 all this one has of it. The repos are in their own file (repos.py).
@@ -24,11 +27,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from typing import ClassVar, Mapping
 from pathlib import Path
 
 import address
+import grange_tls
 from apppaths import data_dir, write_json
 
 log = logging.getLogger("agent_frolic.settings")
@@ -49,8 +53,12 @@ class Settings:
     grange_host: str = "127.0.0.1"  # where the agent-grange is: an IP address or a host's name. The
                                     # one on this computer until another is named
     grange_port: int = 7788         # and the port it listens on there: GRANGE_PORT in its .env
+    grange_tls_keys: dict = field(default_factory=dict)     # the TLS key each grange is held to: its address
+                                    # and port, as address.written() has them, and the hash of the key, its
+                                    # fingerprint, that a person confirmed for it (grange_tls.py). A grange
+                                    # that is not here is sent nothing. agent-farm keeps the same, by this name
     grange_key_file: str = ""       # the file of the read-only agent's private key the calls to it are
-                                    # signed with (signkey.py); "": none, and they go unsigned
+                                    # signed with (signkey.py); "": none, and no call is made
 
     POLL_MOST: ClassVar[int] = 24 * 60
     KEY_FILE_MOST: ClassVar[int] = 1024     # characters of a key file's name that are kept
@@ -87,6 +95,7 @@ class Settings:
         if host is None:                                     # what it holds is not written out: it may be anything
             log.warning("grange_host in %s is not %s; using %s", p, address.ADDRESS_WORDS, usual.grange_host)
         s.grange_host = host or usual.grange_host
+        s.grange_tls_keys = _tls_keys(s.grange_tls_keys, p)
         s.grange_key_file = key_file_of(s.grange_key_file) or ""
         return s
 
@@ -94,6 +103,25 @@ class Settings:
         """Write them to the file. False when it could not be written: the log says why, and the
         file is as it was."""
         return write_json(self.path(), asdict(self))
+
+
+def _tls_keys(saved: dict, path: Path) -> dict[str, str]:
+    """What the settings file holds of the granges' fingerprints, with each address as it is
+    looked up. An entry that is not an address, a port and a key's hash is left out, and the
+    log says that one was: the grange it was meant for is asked about again, and never sent to
+    on half an entry."""
+    out = {}
+    for where, held in saved.items():
+        try:
+            host, port = address.parse(where)
+        except ValueError:
+            host = port = None
+        if host is None or port is None or not grange_tls.is_hash(held):
+            log.warning("grange_tls_keys in %s has an entry that is not an address, a port and a key's hash "
+                        "(sha256: and 64 digits); it is passed over", path)
+            continue
+        out[address.written(host, port)] = held
+    return out
 
 
 def key_file_of(text: str) -> str | None:
