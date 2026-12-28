@@ -305,8 +305,8 @@ is a time the lead agent sets, and then they leave the board.
 A grange may carry several groups. It answers with the agents of one: the group your key is for.
 
 Part 4 of the setup says what the grange reports: how many lead agents, in how many groups, and
-which lead agents state agents of yours. The grange does not check whose an agent is said to be, so if the board shows an
-agent of yours that you do not know, it came from one of those.
+which lead agents state agents of yours. The grange does not check whose an agent is said to be, so
+if the board shows an agent of yours that you do not know, it came from one of those.
 
 - **No grange on this computer**, and no other named: the board shows people and teams, from
   GitHub's records alone.
