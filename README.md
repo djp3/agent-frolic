@@ -256,6 +256,8 @@ for, which a grange lets read and never write.
 3. Part 4 then says who your calls are signed as, and whether the grange answers.
 
 You type the passphrase once. It is kept in your Keychain (on Linux, your keyring), and in no file.
+Empty the key field and it is removed from there. Name another key file and both are kept, so that
+you can go back.
 
 Only a read-only agent's key is taken. A lead agent's key, which can put agents on a board, is
 turned away, and so is a key with no entry file beside it, which is what a super user's key is.

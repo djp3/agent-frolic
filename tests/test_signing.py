@@ -5,6 +5,7 @@ passphrase the system's store keeps, and with no key but a read-only agent's.
 
 The store here is the stand-in every test has (conftest.py's MemoryKeychain)."""
 import base64
+import os
 from pathlib import Path
 
 import pytest
@@ -30,8 +31,8 @@ class Refusing:
         raise RuntimeError(f"locked, and {value} was not kept")
 
 
-def signer(path, wall=lambda: 1798362000.5) -> signing.Signer:
-    return signing.Signer(str(path), wall=wall)
+def signer(path, wall=lambda: 1798362000.5, before=None) -> signing.Signer:
+    return signing.Signer(str(path), wall=wall, before=before)
 
 
 def kept(store) -> dict:
@@ -130,6 +131,40 @@ def test_a_store_that_gives_nothing_and_takes_nothing_is_said_and_the_key_opens_
     assert key.headers("GET", "/v1/agents") and PASSPHRASE not in caplog.text
 
 
+@pytest.mark.parametrize("gives", ["an error", "nothing"])
+def test_a_key_that_is_open_stays_so_when_the_store_does_not_give_its_passphrase_again(tmp_path, isolated, gives):
+    path = a_folder(tmp_path, an_entry())
+    first = signer(path)
+    assert first.open(PASSPHRASE).kept
+    held = dict(isolated.items)
+    isolated.items.clear()                                        # as when its dialog is turned away
+    if gives == "an error":
+        keychain.use(Refusing())
+    waiting = signer(path, before=first)                          # named again, and again before that one was opened
+    again = signer(path, before=waiting)
+    said = again.open()
+    assert (said.state, said.agent, said.kept) == ("ready", "mira-reader", True) and again.headers("GET", "/v1/agents")
+    assert said.words == "it was open already, and the Keychain did not give up its passphrase again"
+    keychain.use(isolated)
+    isolated.items.update(held)
+    last = signer(path, before=again)
+    assert (last.open().state, last.status.words) == ("ready", "")  # it gives it: nothing is amiss any more
+
+
+def test_a_key_that_is_open_is_not_kept_in_use_for_another_file_or_against_what_the_file_says(tmp_path, isolated):
+    path = a_folder(tmp_path, an_entry())
+    first = signer(path)
+    first.open(PASSPHRASE)
+    copy = tmp_path / "copy-private.pem"
+    copy.write_bytes(path.read_bytes())
+    assert signer(copy, before=first).open().words == "it needs its passphrase"
+    assert signer(path, before=first).open("not it").words == "that is not its passphrase"
+    keychain.put(signing.secret_name(path), "the one before")     # the file was made anew, under another passphrase
+    assert signer(path, before=first).open().words == "the passphrase kept in your Keychain is not this file's"
+    path.unlink()
+    assert signer(path, before=first).open().words == "there is no such file"
+
+
 def test_a_key_that_stops_being_usable_stops_signing(tmp_path):
     key = signer(a_folder(tmp_path, an_entry()))
     assert key.open(PASSPHRASE).state == "ready" and key.headers("GET", "/v1/agents")
@@ -150,3 +185,17 @@ def test_a_key_file_named_from_the_home_folder_is_found_there(tmp_path, monkeypa
     assert signing.key_path("~/mira-reader-private.pem") == tmp_path / "mira-reader-private.pem"
     assert signer("~/mira-reader-private.pem").open(PASSPHRASE).state == "ready"
     assert signing.key_path("~nobody-of-that-name/k.pem") == Path("~nobody-of-that-name/k.pem")
+
+
+def test_a_key_file_named_without_its_folder_gets_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    monkeypatch.chdir(keys)
+    here = os.getcwd()
+    assert signing.key_whole("k.pem") == signing.key_whole("./k.pem") == os.path.join(here, "k.pem")
+    assert signing.key_whole("../k.pem") == os.path.join(os.path.dirname(here), "k.pem")
+    for whole in ("", "/somewhere/k.pem", "~/k.pem"):            # these mean the same from anywhere
+        assert signing.key_whole(whole) == whole
+    keys.rmdir()
+    assert signing.key_whole("k.pem") == "k.pem"                 # there is no folder to give it

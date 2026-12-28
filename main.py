@@ -89,6 +89,7 @@ from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
+from textual.content import Content
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Input, Static
 
@@ -107,7 +108,7 @@ from pulls import (PullRead, PullRequest, RepoPulls, fetch_pull, fetch_pulls, is
                    team_slug, with_pulls)
 from repos import Repo, RepoStore, parse
 from settings import GRANGE_ENV, Settings, grange_named, key_file_of
-from signing import Signer, key_path
+from signing import Signer, key_path, key_whole, secret_name
 from theme import (AXIS, CRIT, DIVIDER, GOOD, INK, INK2, MUTED, PLANE, RAISED, SURFACE,
                    WAITING, WARN)
 from tunnel import Tunnel, TunnelError, clean_domain, hook_url, wait_reachable
@@ -706,8 +707,9 @@ class Frolic(App):
         self.grange_state, self.grange_wrong, self.grange_ever = "asking", None, False
         self.grange_reading, self.reported = None, ()
         self.agent_numbers.clear()
-        before, self.signer = self.signer, Signer(self.settings.grange_key_file)
-        if before.key_file == self.signer.key_file and before.status.words and before.status.state == "ready" \
+        before = self.signer
+        self.signer, was = Signer(self.settings.grange_key_file, before=before), before.status
+        if before.key_file == self.signer.key_file and was.words and was.state == "ready" and not was.kept \
                 and not passphrase:               # open, though the store did not take its passphrase: opened
             self.signer = before                  # again, it would ask the user for it once more
             self.watch_grange(self.grange_run)
@@ -722,7 +724,28 @@ class Frolic(App):
         secrets, which may be asking the user. The grange is asked whatever comes of it: one
         from before release 1.3.0 answers a call that is not signed, and a later one says why not."""
         signer.open(passphrase)
+        if passphrase and run != self.grange_run:       # it may have been kept after forget_key looked
+            self.forget_passphrase(signer.key_file)
         self.later(self.key_opened, run)
+
+    @work(thread=True, group="grange")
+    def forget_key(self, key_file: str) -> None:
+        """The key field was emptied: the passphrase of the key it named leaves the store, which may
+        be asking the user."""
+        self.forget_passphrase(key_file)
+
+    def forget_passphrase(self, key_file: str) -> None:
+        """Take a key file's passphrase out of the store, from a worker. Not while a key is named:
+        then the one before is kept too, so that it can be gone back to (signing.secret_name)."""
+        if self.settings.grange_key_file:
+            return
+        path = key_path(key_file)
+        try:
+            keychain.forget(secret_name(path))
+        except keychain.KeychainError as e:
+            self.later(self.tell, f"could not forget the passphrase of {path.name}: {e}", INK)
+        else:
+            self.later(self.tell, f"the {keychain.store_name()} keeps no passphrase for {path.name} any more")
 
     def key_opened(self, run: int) -> None:
         if run != self.grange_run:                # another grange or key was named while this one was opened
@@ -768,12 +791,17 @@ class Frolic(App):
             host, port = address.parse(text) if text else (None, None)
             return host or usual.grange_host, port or usual.grange_port
 
+        def key_in(text: str) -> str | None:
+            """The key file as the settings keep it: found by the next start too, wherever that is."""
+            named = key_file_of(text)
+            return named and key_file_of(key_whole(named))
+
         def check(values: dict) -> str | None:
             try:
                 place_of(values["place"])
             except ValueError as why:
                 return f"That names no grange: {why}."
-            if key_file_of(values["key"]) is None:
+            if key_in(values["key"]) is None:
                 return "That is not the name of a file: it is too long, or holds a character that is not seen."
             if values["passphrase"] and not values["key"]:
                 return "Name the key file too: a passphrase is some file's."
@@ -783,13 +811,15 @@ class Frolic(App):
             if values is None:
                 return
             settings.grange_host, settings.grange_port = self.grange_at = place_of(values["place"])
-            settings.grange_key_file = key_file_of(values["key"]) or ""
+            named, settings.grange_key_file = settings.grange_key_file, key_in(values["key"]) or ""
             self.grange_env = (None, None)        # what is typed is the newest word, for this run too
             if not settings.save():
                 self.say("the grange was not saved: the settings file could not be written, and the log says why", INK)
             self.say(f"asking the {called(*self.grange_at)}")
             if self.ask_grange:
                 self.start_grange(values["passphrase"])
+            if named and not settings.grange_key_file:
+                self.forget_key(named)
             self.draw()
 
         kept = f" (leave empty to use the one in your {keychain.store_name()})" if self.signer.status.kept else ""
@@ -2488,12 +2518,21 @@ class Frolic(App):
             out.append(does, style=MUTED)
 
     def log_text(self) -> Text:
+        """The newest messages, as many as there is room for under the heading. A message can
+        take several rows, so it is their rows that are counted, from the newest back: what was
+        said last is always in sight."""
         out = Text("log", style=f"bold {INK}")
-        out.append("   p shows the pull requests\n", style=MUTED)
-        room = max(1, self.setup.query_one("#lower", VerticalScroll).size.height - 1)
-        for at, said, style in list(self.lines)[-room:]:
-            out.append(time.strftime("  %H:%M:%S  ", time.localtime(at)), style=MUTED)
-            out.append(said + "\n", style=style)
+        out.append("   p shows the pull requests", style=MUTED)
+        lower = self.setup.query_one("#lower", VerticalScroll).size
+        room, shown = lower.height - 1, []
+        for at, said, style in reversed(self.lines):
+            when = time.strftime("  %H:%M:%S  ", time.localtime(at))
+            room -= len(Content(when + said).wrap(max(1, lower.width)))
+            if room < 0 and shown:                # the newest is shown even where it does not fit
+                break
+            shown.append((when, said, style))
+        for when, said, style in reversed(shown):
+            out.append("\n" + when, style=MUTED).append(said, style=style)
         return out
 
     def pulls_text(self) -> Text:

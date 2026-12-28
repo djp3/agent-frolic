@@ -548,13 +548,19 @@ async def test_the_picture_is_built_again_only_when_what_it_is_drawn_from_change
     app = main.Frolic()
     async with app.run_test(size=(150, 46)) as pilot:
         await settle(app, pilot)
-        b = app.board
+        b, now = app.board, time.time()
+
+        def clock(at: float) -> None:
+            """Hold the clock: the picture is built again in each new minute too."""
+            monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: at, monotonic=time.monotonic))
 
         def drawn_again() -> bool:
             before = b.pic
             b.draw()
             return b.pic is not before
 
+        clock(now)
+        b.draw()
         assert not any(drawn_again() for _ in range(5))                     # nothing new: the same picture
         got = app.pulls["djp3/agent-frolic"]
         app.pulls["djp3/agent-frolic"] = replace(got)                       # a new reading, even of the same
@@ -563,8 +569,7 @@ async def test_the_picture_is_built_again_only_when_what_it_is_drawn_from_change
         assert drawn_again()
         app.pull_trouble["acme/web-console"] = "GitHub's rate limit is used up for now."
         assert drawn_again()
-        later = time.time() + 60                                            # how long things have been quiet
-        monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: later, monotonic=time.monotonic))
+        clock(now + 60)                                                     # how long things have been quiet
         assert drawn_again() and not drawn_again()
 
 
@@ -1424,7 +1429,7 @@ async def test_a_request_to_a_team_the_viewer_is_on_is_drawn_as_theirs_and_the_t
 
 
 @drive
-async def test_teams_that_arrive_after_the_board_is_drawn_build_the_picture_again_and_settle_without_a_wash(isolated):
+async def test_teams_that_arrive_after_the_board_is_drawn_build_the_picture_again_and_settle_without_a_wash(isolated, monkeypatch):
     """Until the viewer's teams are known a team's request is nobody's: no dot, in neither
     count, no card, no mark where it needs effort, not a stop of n. Then it settles."""
     a_team_board()
@@ -1470,6 +1475,9 @@ async def test_teams_that_arrive_after_the_board_is_drawn_build_the_picture_agai
         assert [m for m, _, _ in marks(app.board.top_line())] == ["●1", "○2"]
         assert not app.flashes and app.news is None                                       # no row washed, no line said
         assert app.board.entered == entered and app.board.card_flash == washed            # nor a card, nor an entry
+        now = time.time()                                                                 # held: a new minute builds it too
+        monkeypatch.setattr(board, "time", SimpleNamespace(time=lambda: now, monotonic=time.monotonic))
+        app.draw()
         same = app.board.pic
         app.draw()
         assert app.board.pic is same                                                      # and then it stands

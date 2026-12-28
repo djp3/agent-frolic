@@ -3,6 +3,7 @@
 """Naming the grange that is asked and the key its calls are signed with: the setup's g, the
 environment, and what the setup and the board say of both."""
 import json
+import os
 import threading
 
 import pytest
@@ -227,6 +228,44 @@ async def test_g_names_the_key_file_and_takes_its_passphrase_once(isolated, tmp_
 
 
 @drive
+async def test_a_key_named_without_its_folder_is_found_when_the_app_starts_in_another(isolated, tmp_path, monkeypatch):
+    keys, elsewhere = tmp_path / "keys", tmp_path / "elsewhere"
+    keys.mkdir(), elsewhere.mkdir()
+    path = a_folder(keys, an_entry())
+    a_board()
+    monkeypatch.chdir(keys)
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=path.name, passphrase=PASSPHRASE)
+        await until(pilot, lambda: len(FakeGrange.made) == 2)
+        assert app.signer.status.state == "ready"
+        kept = saved(tmp_path)["grange_key_file"]
+        assert os.path.isabs(kept) and os.path.samefile(kept, path)
+    monkeypatch.chdir(elsewhere)
+    again = main.Frolic()
+    async with again.run_test(size=SIZE) as pilot:
+        await settle(again, pilot)
+        await until(pilot, lambda: len(FakeGrange.made) == 3)
+        assert again.signer.status.state == "ready"
+
+
+@drive
+async def test_a_key_file_whose_name_is_too_long_with_its_folder_is_refused(isolated, tmp_path, monkeypatch):
+    """It would be saved, and then dropped as no name of a file at the next start."""
+    monkeypatch.chdir(tmp_path)
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key="k" * Settings.KEY_FILE_MOST)
+        assert "That is not the name of a file: it is too long" in screen(app)
+        assert places() == [("127.0.0.1", 7788)] and not (tmp_path / "settings.json").exists()
+
+
+@drive
 async def test_a_passphrase_is_taken_to_the_letter(isolated, tmp_path, monkeypatch):
     taken = []
     monkeypatch.setattr(signkey, "load", lambda path, passphrase="": taken.append(passphrase) or
@@ -280,6 +319,24 @@ async def test_a_key_that_can_put_agents_on_a_board_is_turned_away(isolated, tmp
 
 
 @drive
+async def test_why_a_key_is_refused_is_read_whole_in_the_log_after_other_refusals(isolated, tmp_path):
+    """The key's own line is cut to one row, so the log is where the reason is read."""
+    lead = a_folder(tmp_path, an_entry(kind="lead_agent", agent="mira-web"))
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        for made, phrase in enumerate((PASSPHRASE, PASSPHRASE, PASSPHRASE, "not it"), 2):
+            await ask_for(app, pilot, key=str(lead), passphrase=phrase)
+            await until(pilot, lambda: len(FakeGrange.made) == made)
+        app.setup.draw()                                         # as the clock does each second
+        await pilot.pause()
+        said = " ".join(screen(app).split("p shows the pull requests")[1].split())
+        assert "that is not its passphrase" in said
+
+
+@drive
 async def test_a_key_the_store_did_not_take_stays_open_when_only_the_address_changes(isolated, tmp_path, monkeypatch):
     path = a_folder(tmp_path, an_entry())
     a_board()
@@ -294,6 +351,28 @@ async def test_a_key_the_store_did_not_take_stays_open_when_only_the_address_cha
         await ask_for(app, pilot, place="192.168.1.20")
         await until(pilot, lambda: len(FakeGrange.made) == 3)
         assert app.signer.status.state == "ready" and FakeGrange.made[-1].signer.headers("GET", "/v1/agents")
+
+
+@drive
+async def test_a_key_stays_open_when_the_address_changes_and_the_store_does_not_answer(isolated, tmp_path, monkeypatch):
+    path = a_folder(tmp_path, an_entry())
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=str(path), passphrase=PASSPHRASE)
+        await until(pilot, lambda: len(FakeGrange.made) == 2)
+        assert app.signer.status.kept
+        with monkeypatch.context() as locked:
+            locked.setattr(isolated, "get_password", lambda *a: 1 / 0)
+            await ask_for(app, pilot, place="192.168.1.20")
+            await until(pilot, lambda: len(FakeGrange.made) == 3)
+        assert app.signer.status.state == "ready" and FakeGrange.made[-1].signer.headers("GET", "/v1/agents")
+        assert "did not give up its passphrase again" in app.lines[-1][1]
+        await ask_for(app, pilot, place="192.168.1.21")          # the store answers again: it is asked
+        await until(pilot, lambda: len(FakeGrange.made) == 4)
+        assert app.signer.status.state == "ready" and app.signer.status.words == ""
 
 
 @drive
@@ -319,6 +398,83 @@ async def test_a_key_opened_for_a_grange_that_is_no_longer_named_starts_nothing(
         go.set()
         await settle(app, pilot)
         assert places() == [("192.168.1.20", 7788)] and app.signer.status.state == "none"
+
+
+def passphrases(store) -> set[str]:
+    return {name for _, name in store.items if name.startswith(keychain.GRANGE_KEY)}
+
+
+@drive
+async def test_a_passphrase_is_forgotten_when_the_key_field_is_emptied_and_only_then(isolated, tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir(), second.mkdir()
+    first, second = a_folder(first, an_entry()), a_folder(second, an_entry())
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=str(first), passphrase=PASSPHRASE)
+        await ask_for(app, pilot, key=str(second), passphrase=PASSPHRASE)
+        await ask_for(app, pilot, place="192.168.1.20")
+        both = {signing.secret_name(first), signing.secret_name(second)}
+        assert passphrases(isolated) == both                      # another key, or another address: nothing is lost
+        await ask_for(app, pilot, key=str(first))
+        assert app.signer.status.state == "ready"                 # gone back to without its passphrase being typed
+        await ask_for(app, pilot, key="")
+        assert passphrases(isolated) == {signing.secret_name(second)} and app.signer.status.state == "none"
+        assert ("agent-frolic", keychain.GITHUB_TOKEN) in isolated.items
+        said = "the Keychain keeps no passphrase for mira-reader-private.pem any more"
+        assert [line for _, line, _ in app.lines].count(said) == 1
+        await ask_for(app, pilot, place="192.168.1.21")           # no key was named, and none is: nothing to forget
+        assert [line for _, line, _ in app.lines].count(said) == 1
+
+
+@drive
+async def test_a_passphrase_the_store_does_not_let_go_of_is_said(isolated, tmp_path, monkeypatch):
+    path = a_folder(tmp_path, an_entry())
+    a_board()
+    app = main.Frolic()
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await ask_for(app, pilot, key=str(path), passphrase=PASSPHRASE)
+        monkeypatch.setattr(isolated, "delete_password", lambda *a: 1 / 0)
+        await ask_for(app, pilot, key="")
+        assert app.signer.status.state == "none" and passphrases(isolated)
+        said = [(line, style) for _, line, style in app.lines if "could not forget the passphrase" in line]
+        assert len(said) == 1 and "mira-reader-private.pem: the Keychain did not delete" in said[0][0]
+        assert said[0][1] == main.INK and "could not forget the passphrase" in screen(app)
+
+
+@drive
+async def test_a_passphrase_that_is_kept_after_the_key_field_was_emptied_is_forgotten_too(isolated, tmp_path, monkeypatch):
+    """The key may still be opening then, and what opens it keeps its passphrase at the end."""
+    path, go = a_folder(tmp_path, an_entry()), threading.Event()
+    real = signing.Signer.open
+    monkeypatch.setattr(signing.Signer, "open", lambda self, passphrase="": (go.wait(10), real(self, passphrase))[1])
+    a_board()
+    app = main.Frolic()
+
+    async def name(key, passphrase):                              # ask_for waits for the workers, and one is held here
+        await pilot.press("g")
+        await pilot.pause()
+        for field, value in (("place", ""), ("key", key), ("passphrase", passphrase)):
+            box = app.screen.query_one(f"#{field}", Input)
+            box.focus()
+            box.value = value
+            await pilot.press("enter")
+
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(app, pilot)
+        await to_setup(app, pilot)
+        await name(str(path), PASSPHRASE)
+        await name("", "")
+        await until(pilot, lambda: any("keeps no passphrase" in line for _, line, _ in app.lines))
+        assert not passphrases(isolated)
+        go.set()
+        await settle(app, pilot)
+        assert not passphrases(isolated) and app.signer.status.state == "none"
 
 
 # ---- what is amiss -------------------------------------------------------------------------
